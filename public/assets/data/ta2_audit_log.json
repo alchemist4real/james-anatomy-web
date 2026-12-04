@@ -1,0 +1,133 @@
+{
+  "totalCards": 324,
+  "totalLabels": 1821,
+  "verifiedLabels": 1804,
+  "flaggedLabelsCount": 17,
+  "flaggedLabels": [
+    {
+      "cardId": "N4E-1-79",
+      "title": "Anterior and Posterior Chambers of the Eye",
+      "key": "2",
+      "sourceTextEn": "Trabecular meshwork",
+      "reviewStatus": "FLAGGED_NON_TA2"
+    },
+    {
+      "cardId": "N4E-1-79",
+      "title": "Anterior and Posterior Chambers of the Eye",
+      "key": "3",
+      "sourceTextEn": "Scleral venous sinus (Schlemm’s canal)",
+      "reviewStatus": "FLAGGED_EPONYM"
+    },
+    {
+      "cardId": "N4E-2-18",
+      "title": "Spinal Nerve Origin: Cross Section",
+      "key": "1",
+      "sourceTextEn": "Fat in epidural space",
+      "reviewStatus": "FLAGGED_NON_TA2"
+    },
+    {
+      "cardId": "N4E-3-7",
+      "title": "Musculature of Esophagus",
+      "key": "3",
+      "sourceTextEn": "Circular muscle layer with sparse longitudinal fibers",
+      "reviewStatus": "FLAGGED_NON_TA2"
+    },
+    {
+      "cardId": "N4E-3-7",
+      "title": "Musculature of Esophagus",
+      "key": "5",
+      "sourceTextEn": "Window cut in longitudinal muscle layer (revealing circular muscle layer)",
+      "reviewStatus": "FLAGGED_NON_TA2"
+    },
+    {
+      "cardId": "N4E-4-2",
+      "title": "Anterior Abdominal Wall: Superficial Dissection",
+      "key": "1",
+      "sourceTextEn": "External oblique muscle: muscular part (A) and aponeurotic part (B)",
+      "reviewStatus": "FLAGGED_NON_TA2"
+    },
+    {
+      "cardId": "N4E-4-26",
+      "title": "Mucosa and Musculature of Small Intestine",
+      "key": "1",
+      "sourceTextEn": "Anastomotic loop (arcade) of jejunal arteries",
+      "reviewStatus": "FLAGGED_NON_TA2"
+    },
+    {
+      "cardId": "N4E-4-26",
+      "title": "Mucosa and Musculature of Small Intestine",
+      "key": "4",
+      "sourceTextEn": "Anastomotic loops (arcades) of ileal arteries",
+      "reviewStatus": "FLAGGED_NON_TA2"
+    },
+    {
+      "cardId": "N4E-5-20",
+      "title": "Support Structures of Female Pelvic Viscera",
+      "key": "5",
+      "sourceTextEn": "Uterosacral fold (uterosacral ligaments lie in this fold)",
+      "reviewStatus": "FLAGGED_NON_TA2"
+    },
+    {
+      "cardId": "N4E-6-3",
+      "title": "Shoulder (Glenohumeral) Joint: Anterior View",
+      "key": "1",
+      "sourceTextEn": "Acromioclavicular joint capsule (incorporating acromioclavicular ligament)",
+      "reviewStatus": "FLAGGED_NON_TA2"
+    },
+    {
+      "cardId": "N4E-6-8",
+      "title": "Bones of Forearm",
+      "key": "10",
+      "sourceTextEn": "Styloid process",
+      "reviewStatus": "FLAGGED_AMBIGUOUS"
+    },
+    {
+      "cardId": "N4E-6-56",
+      "title": "Cross Section of Palm",
+      "key": "1",
+      "sourceTextEn": "Lumbrical muscle in its fascial sheath",
+      "reviewStatus": "FLAGGED_NON_TA2"
+    },
+    {
+      "cardId": "N4E-6-56",
+      "title": "Cross Section of Palm",
+      "key": "2",
+      "sourceTextEn": "Flexor tendons to 5th digit in common flexor sheath (ulnar bursa)",
+      "reviewStatus": "FLAGGED_NON_TA2"
+    },
+    {
+      "cardId": "N4E-6-60",
+      "title": "Nerves of Hand",
+      "key": "2",
+      "sourceTextEn": "Branches from deep branch of ulnar nerve to 3rd and 4th lumbrical muscles and to all interosseous muscles",
+      "reviewStatus": "FLAGGED_NON_TA2"
+    },
+    {
+      "cardId": "N4E-6-63",
+      "title": "Arteries Around Scapula",
+      "key": "7",
+      "sourceTextEn": "Infraspinous branch of suprascapular artery",
+      "reviewStatus": "FLAGGED_NON_TA2"
+    },
+    {
+      "cardId": "N4E-7-8",
+      "title": "Knee: Interior (Superior View)",
+      "key": "2",
+      "sourceTextEn": "Iliotibial tract blended into capsule",
+      "reviewStatus": "FLAGGED_NON_TA2"
+    },
+    {
+      "cardId": "N4E-7-71",
+      "title": "Arteries of Sole of Foot",
+      "key": "7",
+      "sourceTextEn": "Plantar digital artery proper of superficial branch of medial plantar artery",
+      "reviewStatus": "FLAGGED_NON_TA2"
+    }
+  ],
+  "gates": {
+    "AUTO-01_card_parity": true,
+    "AUTO-02_image_parity": true,
+    "AUTO-03_label_parity": true,
+    "AUTO-04_title_ta2_parity": true
+  }
+}

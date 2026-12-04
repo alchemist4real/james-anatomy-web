@@ -1,0 +1,11 @@
+node_modules/
+dist/
+dist-mounted/
+.env
+.env.local
+.DS_Store
+*.log
+
+# Plates live locally for offline dev/preview, and are mounted via
+# 3 separate GitHub asset repos (each < 150 files, respecting <= 500 files/repo)
+public/assets/plates/

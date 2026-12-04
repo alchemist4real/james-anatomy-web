@@ -1,0 +1,24 @@
+{
+  "name": "james-anatomy-web",
+  "private": true,
+  "version": "1.0.0",
+  "description": "JAMES'S ANATOMY FLASH CARD — Static PWA (Netter 4th Ed x TA2 2019 x Dafstruk FK Unsoed)",
+  "type": "module",
+  "scripts": {
+    "dev": "vite",
+    "build": "tsc --noEmit && vite build",
+    "build:mounted": "node scripts/build_mounted.mjs",
+    "preview": "vite preview",
+    "typecheck": "tsc --noEmit",
+    "dataset:build": "python scripts/build_web_dataset.py"
+  },
+  "dependencies": {
+    "idb": "^8.0.2",
+    "jszip": "^3.10.1",
+    "sql.js": "^1.13.0"
+  },
+  "devDependencies": {
+    "typescript": "^5.8.2",
+    "vite": "^6.2.0"
+  }
+}

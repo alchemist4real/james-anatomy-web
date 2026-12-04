@@ -1,0 +1,175 @@
+{
+  "version": "2026.1",
+  "source": "Netter's Anatomy Flash Cards 4th Ed x Terminologia Anatomica 2nd Ed (2019) x Dafstruk FK Unsoed",
+  "topography": [
+    {
+      "id": "sec_01",
+      "code": "SEC 01",
+      "title": "Head and Neck",
+      "range": "1-1 - 1-84",
+      "cardCount": 84,
+      "subtopics": [
+        "Bones and Joints",
+        "Muscles",
+        "Nerves",
+        "Vessels",
+        "Viscera"
+      ]
+    },
+    {
+      "id": "sec_02",
+      "code": "SEC 02",
+      "title": "Back and Spinal Cord",
+      "range": "2-1 - 2-21",
+      "cardCount": 21,
+      "subtopics": [
+        "Bones and Joints",
+        "Muscles",
+        "Nerves",
+        "Vessels"
+      ]
+    },
+    {
+      "id": "sec_03",
+      "code": "SEC 03",
+      "title": "Thorax",
+      "range": "3-1 - 3-26",
+      "cardCount": 26,
+      "subtopics": [
+        "Bones and Joints",
+        "Muscles",
+        "Nerves",
+        "Vessels",
+        "Viscera"
+      ]
+    },
+    {
+      "id": "sec_04",
+      "code": "SEC 04",
+      "title": "Abdomen",
+      "range": "4-1 - 4-31",
+      "cardCount": 31,
+      "subtopics": [
+        "Bones and Joints",
+        "Muscles",
+        "Nerves",
+        "Vessels",
+        "Viscera"
+      ]
+    },
+    {
+      "id": "sec_05",
+      "code": "SEC 05",
+      "title": "Pelvis and Perineum",
+      "range": "5-1 - 5-24",
+      "cardCount": 24,
+      "subtopics": [
+        "Bones and Joints",
+        "Muscles",
+        "Nerves",
+        "Vessels",
+        "Viscera"
+      ]
+    },
+    {
+      "id": "sec_06",
+      "code": "SEC 06",
+      "title": "Upper Limb",
+      "range": "6-1 - 6-66",
+      "cardCount": 66,
+      "subtopics": [
+        "Bones and Joints",
+        "Muscles",
+        "Nerves",
+        "Vessels"
+      ]
+    },
+    {
+      "id": "sec_07",
+      "code": "SEC 07",
+      "title": "Lower Limb",
+      "range": "7-1 - 7-72",
+      "cardCount": 72,
+      "subtopics": [
+        "Bones and Joints",
+        "Muscles",
+        "Nerves",
+        "Vessels"
+      ]
+    }
+  ],
+  "unsoedBloks": [
+    {
+      "id": "blok_1_2",
+      "code": "BLOK 1.2",
+      "title": "Introduction to Human Body",
+      "description": "Pengantar anatomi dasar, integumen, kelenjar endokrin awal, bidang & kavitas tubuh",
+      "netterCardCount": 100,
+      "dafstrukEntryCount": 158,
+      "dafstrukOnlyCount": 91
+    },
+    {
+      "id": "blok_1_3",
+      "code": "BLOK 1.3",
+      "title": "Basic Science of Control System",
+      "description": "Neuroanatomi (CNS, nervi craniales, medulla spinalis, plexus, indera khusus) & endokrin",
+      "netterCardCount": 125,
+      "dafstrukEntryCount": 466,
+      "dafstrukOnlyCount": 310
+    },
+    {
+      "id": "blok_1_4",
+      "code": "BLOK 1.4",
+      "title": "Support & Movement Systems",
+      "description": "Muskuloskeletal (osteologi, artrologi, ligamen, miologi aksial & ekstremitas)",
+      "netterCardCount": 227,
+      "dafstrukEntryCount": 513,
+      "dafstrukOnlyCount": 179
+    },
+    {
+      "id": "blok_2_1",
+      "code": "BLOK 2.1",
+      "title": "Cardiovascular & Respiratory",
+      "description": "Kardiovaskular (Cor, arteri, vena) & Respirasi (Tractus respiratorius, Pulmones, Pleura, Diaphragma)",
+      "netterCardCount": 106,
+      "dafstrukEntryCount": 321,
+      "dafstrukOnlyCount": 166
+    },
+    {
+      "id": "blok_2_2",
+      "code": "BLOK 2.2",
+      "title": "Digestive & Nephrourinary",
+      "description": "Digestif (saluran cerna, hepatobilier, pankreas, peritoneum) & Nefrourinarius (Ren, Ureter, Vesica urinaria)",
+      "netterCardCount": 107,
+      "dafstrukEntryCount": 463,
+      "dafstrukOnlyCount": 262
+    },
+    {
+      "id": "blok_2_3",
+      "code": "BLOK 2.3",
+      "title": "Continuity & Life Cycle",
+      "description": "Sistem Reproduksi (Organa genitalia masculina/feminina, Pelvis & Perineum)",
+      "netterCardCount": 50,
+      "dafstrukEntryCount": 240,
+      "dafstrukOnlyCount": 133
+    },
+    {
+      "id": "blok_2_5",
+      "code": "BLOK 2.5",
+      "title": "Healthy Lifestyle & Health Promotion",
+      "description": "Slot blok kartu custom & korelasi anatomi kebugaran/gizi",
+      "netterCardCount": 0,
+      "dafstrukEntryCount": 0,
+      "dafstrukOnlyCount": 0
+    },
+    {
+      "id": "blok_3_1",
+      "code": "BLOK 3.1",
+      "title": "Balance and Pathology",
+      "description": "Sistem Limfoid (Splen/Lien, Thymus, Nodi lymphoidei, Ductus lymphatici, Tonsillae)",
+      "netterCardCount": 12,
+      "dafstrukEntryCount": 66,
+      "dafstrukOnlyCount": 61
+    }
+  ]
+}
