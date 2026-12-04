@@ -3,10 +3,10 @@ import type {
   CatalogAxis,
   FilterState,
   TaxonomyData,
-  UnsoedBlokId,
 } from '../types';
 import { escapeHtml } from '../core/dom';
 import { filterCards } from '../core/filter';
+import { UI_ICONS } from './icons';
 
 export interface BookShelfProps {
   cards: Card[];
@@ -19,8 +19,6 @@ export interface BookShelfProps {
   onSelectAllBooks: () => void;
   onFilterChange: (patch: Partial<FilterState>) => void;
   onStartStudy: () => void;
-  onOpenDafstrukForBlok: (blokId?: UnsoedBlokId) => void;
-  onAddCardInCategory: (topographyId?: string, blokId?: UnsoedBlokId) => void;
 }
 
 const SPINE_THEMES = ['theme-crimson', 'theme-cream', 'theme-ink', 'theme-muted'] as const;
@@ -30,15 +28,6 @@ export function renderBookShelfCatalog(container: HTMLElement, props: BookShelfP
   const activeCards = cards.filter((c) => c.deletedAt === null);
   const matchingCards = filterCards(activeCards, filter);
 
-  let b1 = 0;
-  let b2 = 0;
-  let b3 = 0;
-  for (const c of matchingCards) {
-    if (c.leitner.box === 1) b1++;
-    else if (c.leitner.box === 2) b2++;
-    else b3++;
-  }
-
   const isTopography = filter.axis === 'topography';
   const books = isTopography
     ? taxonomy.topography.map((sec, idx) => {
@@ -47,7 +36,7 @@ export function renderBookShelfCatalog(container: HTMLElement, props: BookShelfP
           id: sec.id,
           code: sec.code,
           title: sec.title,
-          subtitle: `Plat ${sec.range}`,
+          subtitle: `Plates ${sec.range}`,
           dafCount: 0,
           cards: subset,
           selected: filter.selectedTopographyIds.includes(sec.id),
@@ -69,32 +58,25 @@ export function renderBookShelfCatalog(container: HTMLElement, props: BookShelfP
       });
 
   const selectedLabels = books.filter((b) => b.selected).map((b) => `${b.code} (${b.title})`);
-  const singleSelectedBlok =
-    !isTopography && filter.selectedBlokIds.length === 1 ? filter.selectedBlokIds[0] : undefined;
-  const singleSelectedTopo =
-    isTopography && filter.selectedTopographyIds.length === 1
-      ? filter.selectedTopographyIds[0]
-      : undefined;
 
-  // Build active filter chips so cross-axis or box filters are always transparent
   const activeChips: Array<{ label: string; key: string; val?: string }> = [];
   for (const tid of filter.selectedTopographyIds) {
     const t = taxonomy.topography.find((x) => x.id === tid);
-    activeChips.push({ label: `Topografi: ${t?.code ?? tid}`, key: 'rm-topo', val: tid });
+    activeChips.push({ label: `Region: ${t?.code ?? tid}`, key: 'rm-topo', val: tid });
   }
   for (const bid of filter.selectedBlokIds) {
     const b = taxonomy.unsoedBloks.find((x) => x.id === bid);
     activeChips.push({ label: `Blok: ${b?.code ?? bid}`, key: 'rm-blok', val: bid });
   }
   if (filter.boxFilter !== 'all') {
-    const bLabel = filter.boxFilter === 1 ? 'Belum' : filter.boxFilter === 2 ? 'Setengah' : 'Hafal';
+    const bLabel = filter.boxFilter === 1 ? 'Unseen' : filter.boxFilter === 2 ? 'Partial' : 'Mastered';
     activeChips.push({ label: `Box: ${bLabel}`, key: 'rm-box' });
   }
   if (filter.belumHafalOnly) {
-    activeChips.push({ label: 'Belum Hafal Only', key: 'rm-belum-hafal' });
+    activeChips.push({ label: 'Not Mastered', key: 'rm-belum-hafal' });
   }
   if (filter.coverageFilter !== 'all') {
-    activeChips.push({ label: `Cakupan: ${filter.coverageFilter}`, key: 'rm-cov' });
+    activeChips.push({ label: `Source: ${filter.coverageFilter}`, key: 'rm-cov' });
   }
 
   const renderBookHtml = (b: (typeof books)[number]) => {
@@ -111,11 +93,11 @@ export function renderBookShelfCatalog(container: HTMLElement, props: BookShelfP
         <div class="compact-book-card ${b.selected ? 'selected' : ''}" data-book-id="${escapeHtml(b.id)}" role="button" tabindex="0">
           <div style="display:flex;justify-content:space-between;align-items:center;gap:8px;">
             <strong class="badge badge-crimson">${escapeHtml(b.code)}</strong>
-            <span class="tabular" style="font-size:12px;font-weight:700;">${c3}/${total} Hafal</span>
+            <span class="tabular" style="font-size:12px;font-weight:700;">${c3}/${total} Mastered</span>
           </div>
           <div style="font-weight:700;font-size:15px;">${escapeHtml(b.title)}</div>
           <div style="font-size:11px;color:var(--ink-muted);">${escapeHtml(b.subtitle)}</div>
-          ${b.dafCount > 0 ? `<div style="font-size:11px;font-weight:700;color:var(--crimson);">Dafstruk: ${b.dafCount} struktur</div>` : ''}
+          ${b.dafCount > 0 ? `<div style="font-size:11px;font-weight:700;color:var(--crimson);">Dafstruk: ${b.dafCount} items</div>` : ''}
           <div class="spine-microbar">
             <span class="microbar-seg-1" style="width:${p1}%"></span>
             <span class="microbar-seg-2" style="width:${p2}%"></span>
@@ -135,14 +117,14 @@ export function renderBookShelfCatalog(container: HTMLElement, props: BookShelfP
         data-book-id="${escapeHtml(b.id)}"
         role="button"
         tabindex="0"
-        title="${escapeHtml(b.code)} — ${escapeHtml(b.title)} (${total} kartu). Klik untuk pilih, Shift+Klik atau centang untuk multi-buku."
+        title="${escapeHtml(b.code)} — ${escapeHtml(b.title)} (${total} cards). Click to select, Shift+Click or check box to combine."
       >
         <input
           type="checkbox"
           class="spine-check"
           data-spine-check="${escapeHtml(b.id)}"
           ${b.selected ? 'checked' : ''}
-          aria-label="Pilih ${escapeHtml(b.title)}"
+          aria-label="Select ${escapeHtml(b.title)}"
         />
         <div class="spine-code">${escapeHtml(b.code)}</div>
         <div class="spine-title">${escapeHtml(b.title)}</div>
@@ -165,55 +147,50 @@ export function renderBookShelfCatalog(container: HTMLElement, props: BookShelfP
         <div class="catalog-title-wrap">
           <h1>JAMES'S ANATOMY FLASH CARD</h1>
           <p class="catalog-subtitle">
-            Netter's 4th Ed × Terminologia Anatomica 2019 (TA2) × Dafstruk FK Unsoed · ${activeCards.length} Kartu Aktif
+            Netter 4th Ed · TA2 2019 · FK Unsoed · ${activeCards.length} Cards
           </p>
         </div>
 
-        <div class="catalog-controls">
-          <div class="axis-switcher" role="tablist" aria-label="Sumbu Katalog">
-            <button type="button" class="axis-btn ${isTopography ? 'active' : ''}" id="axis-topography">
-              Topografi (Head-to-Toe)
-            </button>
-            <button type="button" class="axis-btn ${!isTopography ? 'active' : ''}" id="axis-blok">
-              Sistem Blok (FK Unsoed)
-            </button>
+        <div class="catalog-toolbar">
+          <div class="axis-switcher" role="tablist" aria-label="Catalog Axis">
+            <button type="button" class="axis-btn ${isTopography ? 'active' : ''}" id="axis-topography">Topography</button>
+            <button type="button" class="axis-btn ${!isTopography ? 'active' : ''}" id="axis-blok">Unsoed Bloks</button>
           </div>
-          <button type="button" class="btn" id="btn-all-cards">Semua Kartu</button>
-          <button type="button" class="btn" id="btn-toggle-compact">
-            ${props.compactMode ? 'Tampilan Rak' : 'Daftar Kompak'}
-          </button>
-        </div>
-      </section>
 
-      <section class="catalog-filter-bar">
-        <div style="display:flex;align-items:center;gap:8px;flex-wrap:wrap;flex:1;">
-          <input
-            type="search"
-            class="search-input"
-            id="catalog-search"
-            placeholder="Cari istilah TA2, Netter, atau Dafstruk..."
-            value="${escapeHtml(filter.searchQuery)}"
-          />
-          <select id="coverage-filter" style="border:1px solid var(--border-strong);background:#fff9eb;padding:6px 8px;border-radius:3px;font-size:12px;">
-            <option value="all" ${filter.coverageFilter === 'all' ? 'selected' : ''}>Semua Cakupan</option>
-            <option value="both" ${filter.coverageFilter === 'both' ? 'selected' : ''}>Irisan Netter + Dafstruk</option>
-            <option value="netter_only" ${filter.coverageFilter === 'netter_only' ? 'selected' : ''}>Eksklusif Netter</option>
-            <option value="has_dafstruk" ${filter.coverageFilter === 'has_dafstruk' ? 'selected' : ''}>Punya Referensi Dafstruk</option>
+          <div class="search-pill-wrap">
+            ${UI_ICONS.search}
+            <input
+              type="search"
+              class="search-input"
+              id="catalog-search"
+              placeholder="Search TA2, Netter, Dafstruk..."
+              value="${escapeHtml(filter.searchQuery)}"
+            />
+          </div>
+
+          <select id="coverage-filter" title="Filter Source Coverage">
+            <option value="all" ${filter.coverageFilter === 'all' ? 'selected' : ''}>All Sources</option>
+            <option value="both" ${filter.coverageFilter === 'both' ? 'selected' : ''}>Netter + Dafstruk</option>
+            <option value="netter_only" ${filter.coverageFilter === 'netter_only' ? 'selected' : ''}>Netter Only</option>
+            <option value="has_dafstruk" ${filter.coverageFilter === 'has_dafstruk' ? 'selected' : ''}>Has Dafstruk</option>
           </select>
-        </div>
-        <div style="font-size:12px;color:var(--ink-muted);font-weight:600;">
-          Klik buku untuk pilih · <kbd>Shift+Klik</kbd> atau centang kotak untuk multi-buku
+
+          <button type="button" class="icon-btn" id="btn-all-cards" title="All Cards" aria-label="All Cards">
+            ${UI_ICONS.layers}
+          </button>
+          <button type="button" class="icon-btn" id="btn-toggle-compact" title="${props.compactMode ? 'Shelf View' : 'Grid View'}" aria-label="Toggle View">
+            ${props.compactMode ? UI_ICONS.shelf : UI_ICONS.grid}
+          </button>
         </div>
       </section>
 
       ${
         activeChips.length > 0
           ? `<div class="active-filter-chips">
-              <span style="font-size:11px;font-weight:700;color:var(--ink-muted);">Filter Aktif:</span>
               ${activeChips
                 .map(
                   (c) =>
-                    `<button type="button" class="filter-chip-btn" data-chip-key="${c.key}" data-chip-val="${escapeHtml(c.val ?? '')}">${escapeHtml(c.label)} ×</button>`,
+                    `<button type="button" class="filter-chip-btn" data-chip-key="${c.key}" data-chip-val="${escapeHtml(c.val ?? '')}"><span>${escapeHtml(c.label)}</span>${UI_ICONS.x}</button>`,
                 )
                 .join('')}
             </div>`
@@ -227,33 +204,21 @@ export function renderBookShelfCatalog(container: HTMLElement, props: BookShelfP
 
         <div class="shelf-summary-bar">
           <div class="summary-meta">
-            <h3>${selectedLabels.length > 0 ? escapeHtml(selectedLabels.join(' + ')) : 'Semua Dek Aktif'}</h3>
-            <div class="summary-stats tabular">
-              <span><strong>${matchingCards.length}</strong> kartu siap dipelajari</span>
-              <span>·</span>
-              <span><span class="dot dot-1"></span> Belum: <strong>${b1}</strong></span>
-              <span><span class="dot dot-2"></span> Setengah: <strong>${b2}</strong></span>
-              <span><span class="dot dot-3"></span> Hafal: <strong>${b3}</strong></span>
-            </div>
+            <h3>${selectedLabels.length > 0 ? escapeHtml(selectedLabels.join(' + ')) : 'All Active Decks'}</h3>
+            <span class="summary-count tabular">${matchingCards.length} cards</span>
           </div>
 
           <div class="summary-actions">
-            <button type="button" class="btn" id="btn-shelf-add-card">
-              + Tambah Kartu
-            </button>
-            <button type="button" class="btn" id="btn-shelf-dafstruk">
-              Jelajahi Dafstruk ${singleSelectedBlok ? singleSelectedBlok.replace('blok_', 'Blok ').replace('_', '.') : ''}
-            </button>
             <button type="button" class="btn btn-primary" id="btn-start-study" ${matchingCards.length === 0 ? 'disabled' : ''}>
-              Mulai Belajar (${matchingCards.length}) →
+              <span>Start Study</span>
+              ${UI_ICONS.arrowRight}
             </button>
           </div>
         </div>
       </section>
 
-      <footer style="padding:10px 20px 14px;border-top:1px solid var(--border);display:flex;justify-content:space-between;align-items:center;gap:8px;flex-wrap:wrap;font-size:11px;color:var(--ink-muted);">
-        <span><strong>JAMES'S ANATOMY FLASH CARD</strong> · Netter's 4th Ed × TA2 2019 × Dafstruk FK Unsoed</span>
-        <span>Ide oleh <strong>James</strong> · Developed by <strong>alchemist4real</strong></span>
+      <footer class="catalog-footer">
+        Idea by James · Developed by alchemist4real
       </footer>
     </main>
   `;
@@ -318,10 +283,4 @@ export function renderBookShelfCatalog(container: HTMLElement, props: BookShelfP
   });
 
   container.querySelector('#btn-start-study')?.addEventListener('click', props.onStartStudy);
-  container.querySelector('#btn-shelf-dafstruk')?.addEventListener('click', () => {
-    props.onOpenDafstrukForBlok(singleSelectedBlok);
-  });
-  container.querySelector('#btn-shelf-add-card')?.addEventListener('click', () => {
-    props.onAddCardInCategory(singleSelectedTopo, singleSelectedBlok);
-  });
 }

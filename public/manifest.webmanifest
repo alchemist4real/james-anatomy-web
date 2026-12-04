@@ -1,10 +1,10 @@
 {
   "name": "JAMES'S ANATOMY FLASH CARD",
   "short_name": "James Anatomy",
-  "description": "Offline-first Netter 4th Ed x Terminologia Anatomica 2019 x Dafstruk FK Unsoed flashcard study app with Leitner 3-Box & native Anki .apkg export.",
+  "description": "Offline-first Netter 4th Ed x Terminologia Anatomica 2019 x Dafstruk FK Unsoed flashcard study app with Leitner 3-Box, QR progress sync, and native Anki .apkg export.",
   "start_url": "/",
   "display": "standalone",
-  "background_color": "#FCF0D6",
+  "background_color": "#B40023",
   "theme_color": "#B40023",
   "icons": [
     {

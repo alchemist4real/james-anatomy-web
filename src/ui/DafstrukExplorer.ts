@@ -6,6 +6,7 @@ import type {
   UnsoedBlokId,
 } from '../types';
 import { escapeHtml, trapFocus } from '../core/dom';
+import { UI_ICONS } from './icons';
 
 export interface DafstrukExplorerProps {
   dataset: DafstrukDataset;
@@ -69,8 +70,8 @@ export function openDafstrukExplorerModal(props: DafstrukExplorerProps): () => v
     if (!tbody || !countEl || !batchBtn) return;
 
     const { filtered, promotedSet, dafOnlyEntries } = getFilteredRows();
-    countEl.innerHTML = `Menampilkan <strong>${filtered.length}</strong> struktur daun. Istilah dinormalisasi ke <strong>TA2 2019</strong>.`;
-    batchBtn.textContent = `+ Jadikan Kartu Semua Dafstruk-Only (${dafOnlyEntries.length})`;
+    countEl.innerHTML = `<strong>${filtered.length}</strong> items · TA2`;
+    batchBtn.innerHTML = `${UI_ICONS.plus}<span>Create Cards (${dafOnlyEntries.length})</span>`;
     batchBtn.disabled = dafOnlyEntries.length === 0;
 
     tbody.innerHTML = filtered
@@ -86,26 +87,26 @@ export function openDafstrukExplorerModal(props: DafstrukExplorerProps): () => v
                     `<button type="button" class="badge badge-green" data-jump-card="${escapeHtml(cid)}" style="cursor:pointer;margin:1px;">${escapeHtml(cid)}</button>`,
                 )
                 .join(' ')
-            : `<span class="badge badge-ochre">Eksklusif Dafstruk</span>`;
+            : `<span class="badge badge-ochre">Dafstruk Only</span>`;
 
         return `
           <tr>
             <td>
               <div style="font-weight:700;">${escapeHtml(e.praktikum || '-')}</div>
-              <div style="font-size:11px;color:var(--ink-muted);">Stase ${escapeHtml(e.stase || '-')} · ${escapeHtml(e.topik || '')}</div>
+              <div style="font-size:11px;color:var(--ink-muted);">Station ${escapeHtml(e.stase || '-')} · ${escapeHtml(e.topik || '')}</div>
             </td>
             <td>${escapeHtml(e.struktur)}</td>
             <td>
               <strong>${escapeHtml(e.ta2Latin || e.struktur)}</strong>
               ${e.ta2Id ? `<span class="badge badge-muted tabular">TA2 #${e.ta2Id}</span>` : ''}
-              ${e.correctionNote ? `<div style="font-size:11px;color:var(--crimson);margin-top:2px;">Koreksi: ${escapeHtml(e.correctionNote)}</div>` : ''}
+              ${e.correctionNote ? `<div style="font-size:11px;color:var(--crimson);margin-top:2px;">Fix: ${escapeHtml(e.correctionNote)}</div>` : ''}
             </td>
             <td>${refsHtml}</td>
             <td>
               ${
                 isPromoted
-                  ? `<button type="button" class="btn" style="padding:3px 7px;font-size:11px;" data-jump-card="DAF-${escapeHtml(e.id)}">Buka Kartu</button>`
-                  : `<button type="button" class="btn" style="padding:3px 7px;font-size:11px;" data-promote-id="${escapeHtml(e.id)}">+ Kartu</button>`
+                  ? `<button type="button" class="btn" style="height:30px;padding:0 10px;font-size:11px;" data-jump-card="DAF-${escapeHtml(e.id)}">Open</button>`
+                  : `<button type="button" class="btn" style="height:30px;padding:0 10px;font-size:11px;" data-promote-id="${escapeHtml(e.id)}">+ Card</button>`
               }
             </td>
           </tr>
@@ -116,7 +117,7 @@ export function openDafstrukExplorerModal(props: DafstrukExplorerProps): () => v
     if (noteEl) {
       noteEl.textContent =
         filtered.length > 250
-          ? `Menampilkan 250 baris pertama dari ${filtered.length} hasil. Gunakan pencarian untuk menyaring lebih spesifik.`
+          ? `Showing first 250 of ${filtered.length} rows. Refine search to narrow results.`
           : '';
     }
 
@@ -151,56 +152,57 @@ export function openDafstrukExplorerModal(props: DafstrukExplorerProps): () => v
 
     cardEl.innerHTML = `
       <div class="modal-header">
-        <h2>Dafstruk FK Unsoed × TA2 2019 — Pelengkap Netter</h2>
-        <button type="button" class="modal-close" id="daf-close">Tutup (Esc)</button>
+        <h2>Dafstruk Syllabus × TA2 2019</h2>
+        <button type="button" class="modal-close" id="daf-close">Close</button>
       </div>
       <div class="modal-body">
         <div class="daf-explorer-toolbar">
-          <select id="daf-blok-select" style="border:1px solid var(--border-strong);background:#fff9eb;padding:6px 9px;border-radius:3px;font-size:12px;font-weight:700;">
-            ${blokKeys
-              .map((bk) => {
-                const meta = props.taxonomy.unsoedBloks.find((b) => b.id === bk);
-                const bd = props.dataset.bloks[bk];
-                return `<option value="${escapeHtml(bk)}" ${bk === activeBlok ? 'selected' : ''}>
-                  ${escapeHtml(meta?.code ?? bk)} · ${escapeHtml(meta?.title ?? '')} (${bd.bothCount} Netter / ${bd.dafstrukOnlyCount} Eksklusif)
-                </option>`;
-              })
-              .join('')}
-          </select>
+          <div class="daf-toolbar-line">
+            <select id="daf-blok-select" style="font-weight:700;">
+              ${blokKeys
+                .map((bk) => {
+                  const meta = props.taxonomy.unsoedBloks.find((b) => b.id === bk);
+                  const bd = props.dataset.bloks[bk];
+                  return `<option value="${escapeHtml(bk)}" ${bk === activeBlok ? 'selected' : ''}>
+                    ${escapeHtml(meta?.code ?? bk)} · ${escapeHtml(meta?.title ?? '')} (${bd.bothCount} Netter / ${bd.dafstrukOnlyCount} Only)
+                  </option>`;
+                })
+                .join('')}
+            </select>
 
-          <select id="daf-prak-select" style="border:1px solid var(--border-strong);background:#fff9eb;padding:6px 9px;border-radius:3px;font-size:12px;">
-            <option value="ALL">Semua Sub-Blok / Praktikum (${praktikums.length})</option>
-            ${praktikums
-              .map(
-                (p) =>
-                  `<option value="${escapeHtml(p)}" ${p === activePraktikum ? 'selected' : ''}>${escapeHtml(p)}</option>`,
-              )
-              .join('')}
-          </select>
+            <select id="daf-prak-select">
+              <option value="ALL">All Sub-Bloks / Labs (${praktikums.length})</option>
+              ${praktikums
+                .map(
+                  (p) =>
+                    `<option value="${escapeHtml(p)}" ${p === activePraktikum ? 'selected' : ''}>${escapeHtml(p)}</option>`,
+                )
+                .join('')}
+            </select>
 
-          <select id="daf-cov-select" style="border:1px solid var(--border-strong);background:#fff9eb;padding:6px 9px;border-radius:3px;font-size:12px;">
-            <option value="all" ${coverageMode === 'all' ? 'selected' : ''}>Semua Struktur</option>
-            <option value="dafstruk_only" ${coverageMode === 'dafstruk_only' ? 'selected' : ''}>Hanya di Dafstruk / Belum di Netter</option>
-            <option value="both" ${coverageMode === 'both' ? 'selected' : ''}>Ada di Netter & Dafstruk</option>
-          </select>
+            <select id="daf-cov-select">
+              <option value="all" ${coverageMode === 'all' ? 'selected' : ''}>All Items</option>
+              <option value="dafstruk_only" ${coverageMode === 'dafstruk_only' ? 'selected' : ''}>Dafstruk Only</option>
+              <option value="both" ${coverageMode === 'both' ? 'selected' : ''}>Netter + Dafstruk</option>
+            </select>
+          </div>
 
-          <input type="search" id="daf-search" class="search-input" placeholder="Cari struktur, TA2, atau stase..." value="${escapeHtml(query)}" />
-        </div>
-
-        <div style="display:flex;justify-content:space-between;align-items:center;gap:10px;margin-bottom:10px;flex-wrap:wrap;">
-          <div id="daf-count" style="font-size:12px;color:var(--ink-muted);"></div>
-          <button type="button" class="btn btn-primary" id="daf-batch-promote"></button>
+          <div class="daf-toolbar-line-2">
+            <input type="search" id="daf-search" class="search-input" placeholder="Search structure, TA2, or station..." value="${escapeHtml(query)}" />
+            <div id="daf-count" class="tabular"></div>
+            <button type="button" class="btn btn-primary" id="daf-batch-promote"></button>
+          </div>
         </div>
 
         <div class="daf-table-wrap">
           <table class="daf-table">
             <thead>
               <tr>
-                <th>Praktikum / Stase</th>
-                <th>Dafstruk Asli</th>
-                <th>Terminologia Anatomica (TA2 2019)</th>
-                <th>Status & Referensi Netter</th>
-                <th>Aksi</th>
+                <th>Lab / Station</th>
+                <th>Original Term</th>
+                <th>TA2 2019 Latin</th>
+                <th>Netter Refs</th>
+                <th>Action</th>
               </tr>
             </thead>
             <tbody id="daf-tbody"></tbody>
@@ -209,7 +211,7 @@ export function openDafstrukExplorerModal(props: DafstrukExplorerProps): () => v
         </div>
       </div>
       <div class="modal-footer">
-        <button type="button" class="btn" id="daf-footer-close">Selesai</button>
+        <button type="button" class="btn" id="daf-footer-close">Done</button>
       </div>
     `;
 

@@ -56,6 +56,7 @@ import {
   type ResolvedExportSelection,
 } from './ui/Modals';
 import { openDafstrukExplorerModal } from './ui/DafstrukExplorer';
+import { openProgressSyncModal } from './ui/ProgressSyncModal';
 
 const DATASET_VERSION = '2026.2';
 
@@ -100,8 +101,8 @@ class JamesAnatomyApp {
 
   async init(): Promise<void> {
     this.root.innerHTML = `
-      <div style="min-height:100dvh;display:flex;align-items:center;justify-content:center;font-weight:700;color:#B40023;">
-        Memuat JAMES'S ANATOMY FLASH CARD...
+      <div style="min-height:100dvh;display:flex;align-items:center;justify-content:center;font-weight:700;color:#FCF0D6;letter-spacing:0.06em;">
+        LOADING JAMES'S ANATOMY...
       </div>
     `;
 
@@ -112,7 +113,7 @@ class JamesAnatomyApp {
         setMountConfig(mCfg);
       }
     } catch {
-      // fallback to local /assets/plates/
+      // Fallback to local /assets/plates/
     }
 
     const [storedVer, dbCards, dbTax] = await Promise.all([
@@ -130,7 +131,7 @@ class JamesAnatomyApp {
         fetch('/assets/data/taxonomy.json'),
       ]);
       if (!cardsRes.ok || !taxRes.ok) {
-        throw new Error('Gagal memuat dataset cards.json / taxonomy.json');
+        throw new Error('Failed to load cards.json / taxonomy.json');
       }
       const seededCards = (await cardsRes.json()) as Card[];
       const seededTax = (await taxRes.json()) as TaxonomyData;
@@ -205,7 +206,7 @@ class JamesAnatomyApp {
   private async ensureDafstrukLoaded(): Promise<DafstrukDataset> {
     if (this.dafstruk) return this.dafstruk;
     const res = await fetch('/assets/data/dafstruk.json');
-    if (!res.ok) throw new Error('Gagal memuat dafstruk.json');
+    if (!res.ok) throw new Error('Failed to load dafstruk.json');
     this.dafstruk = (await res.json()) as DafstrukDataset;
     return this.dafstruk;
   }
@@ -292,7 +293,7 @@ class JamesAnatomyApp {
 
     this.queueIndex++;
     if (this.queueIndex >= this.queue.length) {
-      showToast('Sesi antrean selesai! Mengulang kartu filter aktif.');
+      showToast('Session complete! Restarting active queue.');
       this.rebuildQueue();
     } else {
       this.resetCardViewState();
@@ -368,7 +369,7 @@ class JamesAnatomyApp {
           }
           await saveCardToDb(saved);
           this.rebuildQueue(this.view === 'study' ? saved.id : undefined);
-          showToast(card ? `Kartu ${saved.id} diperbarui.` : `Kartu baru ${saved.id} ditambahkan.`);
+          showToast(card ? `Updated ${saved.id}.` : `Added ${saved.id}.`);
           this.render();
         },
         onClose,
@@ -395,7 +396,7 @@ class JamesAnatomyApp {
             this.queueIndex = Math.max(0, this.queue.length - 1);
           }
           this.resetCardViewState();
-          showToast(`Kartu ${card.id} dihapus.`);
+          showToast(`Deleted ${card.id}.`);
           this.render();
         },
         onClose,
@@ -436,11 +437,40 @@ class JamesAnatomyApp {
             failedCardIds: [],
           };
           this.rebuildQueue();
-          showToast(`Reset selesai (${modified.length} kartu kembali ke Box 1). Backup tersimpan.`);
+          showToast(`Reset ${modified.length} cards to Box 1. Backup saved.`);
           this.render();
         },
         onClose,
       ),
+    );
+  }
+
+  private async openQrSyncDialog(): Promise<void> {
+    try {
+      await this.ensureDafstrukLoaded();
+    } catch {
+      // Allow sync even without dafstruk loaded
+    }
+
+    this.openOverlay((onClose) =>
+      openProgressSyncModal({
+        cards: this.cards,
+        dafstruk: this.dafstruk,
+        taxonomy: this.taxonomy,
+        onApplyImportedCards: async (nextCards, changedCards, mode) => {
+          if (mode === 'overwrite') {
+            await savePreResetBackup(this.cards);
+          }
+          this.cards = nextCards;
+          if (changedCards.length > 0) {
+            await saveManyCardsToDb(changedCards);
+          }
+          this.undoStack.clear();
+          this.rebuildQueue();
+          this.render();
+        },
+        onClose,
+      }),
     );
   }
 
@@ -458,38 +488,38 @@ class JamesAnatomyApp {
       case 'filtered':
         return {
           cards: filterCards(active, this.filter),
-          filenameSlug: 'filter-aktif',
-          description: 'Kartu sesuai filter aktif di aplikasi',
+          filenameSlug: 'active-filter',
+          description: 'Cards matching active filters',
         };
       case 'box1':
         return {
           cards: active.filter((c) => c.leitner.box === 1),
-          filenameSlug: 'box1-belum',
-          description: 'Seluruh kartu di Box 1 (Belum)',
+          filenameSlug: 'box1-unseen',
+          description: 'All cards in Box 1 (Unseen)',
         };
       case 'belum_setengah':
         return {
           cards: active.filter((c) => c.leitner.box === 1 || c.leitner.box === 2),
-          filenameSlug: 'box1-box2-belum-hafal',
-          description: 'Seluruh kartu di Box 1 & Box 2 (Belum Hafal)',
+          filenameSlug: 'not-mastered',
+          description: 'All cards in Box 1 & 2 (Not Mastered)',
         };
       case 'box2':
         return {
           cards: active.filter((c) => c.leitner.box === 2),
-          filenameSlug: 'box2-setengah',
-          description: 'Seluruh kartu di Box 2 (Setengah)',
+          filenameSlug: 'box2-partial',
+          description: 'All cards in Box 2 (Partial)',
         };
       case 'box3':
         return {
           cards: active.filter((c) => c.leitner.box === 3),
-          filenameSlug: 'box3-hafal',
-          description: 'Seluruh kartu di Box 3 (Hafal)',
+          filenameSlug: 'box3-mastered',
+          description: 'All cards in Box 3 (Mastered)',
         };
       case 'all':
         return {
           cards: active,
           filenameSlug: 'all',
-          description: 'Seluruh dek aktif (Netter + Custom/Dafstruk)',
+          description: 'All active cards',
         };
       case 'section': {
         const sec = this.taxonomy.topography.find((t) => t.id === query.sectionId);
@@ -541,7 +571,7 @@ class JamesAnatomyApp {
           cards: subset,
           deckPrefix,
           filenameSlug: slugify(`${bid}_${prak ?? 'all'}`),
-          description: `${blok?.code ?? bid} · ${prak ?? 'Semua Praktikum'}`,
+          description: `${blok?.code ?? bid} · ${prak ?? 'All Labs'}`,
         };
       }
     }
@@ -562,7 +592,7 @@ class JamesAnatomyApp {
     try {
       await this.ensureDafstrukLoaded();
     } catch {
-      // still allow non-subblok export if dafstruk fails to load
+      // Allow export without dafstruk
     }
 
     this.openOverlay((onClose) =>
@@ -616,7 +646,7 @@ class JamesAnatomyApp {
           onJumpToNetterCard: (cardId) => {
             const exists = this.cards.some((c) => c.id === cardId && c.deletedAt === null);
             if (!exists) {
-              showToast(`Kartu ${cardId} tidak ditemukan.`);
+              showToast(`Card ${cardId} not found.`);
               return;
             }
             this.filter = createDefaultFilter();
@@ -634,7 +664,7 @@ class JamesAnatomyApp {
         }),
       );
     } catch (err) {
-      showToast(err instanceof Error ? err.message : 'Gagal membuka Dafstruk.');
+      showToast(err instanceof Error ? err.message : 'Failed to open Dafstruk.');
     }
   }
 
@@ -698,7 +728,7 @@ class JamesAnatomyApp {
             },
           ],
           structuredAttributes: null,
-          commentBlock: `${e.praktikum ?? ''} · Stase ${e.stase ?? '-'}${e.correctionNote ? ` · ${e.correctionNote}` : ''}`,
+          commentBlock: `${e.praktikum ?? ''} · Station ${e.stase ?? '-'}${e.correctionNote ? ` · ${e.correctionNote}` : ''}`,
           clinicalBlock: null,
         },
         leitner: createInitialLeitner(),
@@ -713,7 +743,7 @@ class JamesAnatomyApp {
     if (created.length > 0) {
       await saveManyCardsToDb(created);
       this.rebuildQueue();
-      showToast(`${created.length} kartu pelengkap Dafstruk (TA2) ditambahkan ke dek.`);
+      showToast(`Added ${created.length} Dafstruk TA2 cards.`);
       this.render();
     }
   }
@@ -744,6 +774,7 @@ class JamesAnatomyApp {
         this.render();
       },
       onOpenDafstruk: () => void this.openDafstrukModal(),
+      onOpenQrSync: () => void this.openQrSyncDialog(),
       onOpenAddCard: () => this.openAddOrEditModal(),
       onOpenExport: () => void this.openExportModalDialog(),
       onOpenReset: () => this.openResetProgressModal(),
@@ -818,8 +849,6 @@ class JamesAnatomyApp {
           this.rebuildQueue();
           this.render();
         },
-        onOpenDafstrukForBlok: (blokId) => void this.openDafstrukModal(blokId),
-        onAddCardInCategory: (topoId, blokId) => this.openAddOrEditModal(undefined, topoId, blokId),
       });
     } else {
       renderStudyStage(this.mainEl, {
@@ -874,8 +903,8 @@ const appRoot = document.querySelector<HTMLElement>('#app');
 if (appRoot) {
   const app = new JamesAnatomyApp(appRoot);
   void app.init().catch((err) => {
-    appRoot.innerHTML = `<div style="padding:24px;color:#B40023;font-family:Helvetica,Arial,sans-serif;">
-      <h2>Gagal Memuat Aplikasi</h2>
+    appRoot.innerHTML = `<div style="padding:24px;color:#FCF0D6;font-family:Helvetica,Arial,sans-serif;">
+      <h2>Failed to Load App</h2>
       <pre>${err instanceof Error ? err.message : String(err)}</pre>
     </div>`;
   });

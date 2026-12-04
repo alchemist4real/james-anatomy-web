@@ -28,7 +28,6 @@ export function openCardEditorModal(opts: CardModalOptions): () => void {
   backdrop.setAttribute('role', 'dialog');
   backdrop.setAttribute('aria-modal', 'true');
 
-  // Persist all fields in memory across dynamic re-renders
   const formState = {
     titleTa2: existing?.back.titleTa2Converted ?? '',
     titleEn: existing?.back.titleSourceEn ?? '',
@@ -90,23 +89,23 @@ export function openCardEditorModal(opts: CardModalOptions): () => void {
   const render = () => {
     cardEl.innerHTML = `
       <div class="modal-header">
-        <h2>${opts.mode === 'create' ? '+ Tambah Kartu Anatomi Baru' : `Edit Kartu · ${escapeHtml(existing?.id ?? '')}`}</h2>
-        <button type="button" class="modal-close" id="ce-close">Tutup</button>
+        <h2>${opts.mode === 'create' ? '+ New Card' : `Edit · ${escapeHtml(existing?.id ?? '')}`}</h2>
+        <button type="button" class="modal-close" id="ce-close">Close</button>
       </div>
       <div class="modal-body">
         <div class="form-grid">
           <div class="form-field">
-            <label for="ce-title-ta2">Judul Latin Resmi (TA2 2019) *</label>
-            <input id="ce-title-ta2" type="text" value="${escapeHtml(formState.titleTa2)}" placeholder="Contoh: Os frontale / Musculus biceps brachii" />
+            <label for="ce-title-ta2">Official TA2 Latin Title *</label>
+            <input id="ce-title-ta2" type="text" value="${escapeHtml(formState.titleTa2)}" placeholder="e.g. Os frontale / Musculus biceps brachii" />
           </div>
 
           <div class="form-field">
-            <label for="ce-title-en">Judul Sumber / Inggris</label>
-            <input id="ce-title-en" type="text" value="${escapeHtml(formState.titleEn)}" placeholder="Contoh: Frontal bone" />
+            <label for="ce-title-en">English / Source Title</label>
+            <input id="ce-title-en" type="text" value="${escapeHtml(formState.titleEn)}" placeholder="e.g. Frontal bone" />
           </div>
 
           <div class="form-field">
-            <label for="ce-topo">Sumbu 1 · Topografi Head-to-Toe</label>
+            <label for="ce-topo">Axis 1 · Topography</label>
             <select id="ce-topo">
               ${opts.taxonomy.topography
                 .map(
@@ -118,8 +117,8 @@ export function openCardEditorModal(opts: CardModalOptions): () => void {
           </div>
 
           <div class="form-field">
-            <label>Sumbu 2 · Sistem Blok FK Unsoed (Multi-Pilih)</label>
-            <div style="display:flex;flex-wrap:wrap;gap:8px;padding:6px 0;">
+            <label>Axis 2 · Unsoed Bloks</label>
+            <div style="display:flex;flex-wrap:wrap;gap:8px;padding:4px 0;">
               ${opts.taxonomy.unsoedBloks
                 .map(
                   (b) => `
@@ -134,7 +133,7 @@ export function openCardEditorModal(opts: CardModalOptions): () => void {
           </div>
 
           <div class="form-field">
-            <label for="ce-img-upload">Unggah Gambar Plat Custom (Kompresi WebP Otomatis <= 1600px)</label>
+            <label for="ce-img-upload">Upload Images (Auto WebP &le; 1600px)</label>
             <input id="ce-img-upload" type="file" accept="image/*" multiple />
             <div style="margin-top:6px;display:flex;gap:6px;flex-wrap:wrap;">
               ${
@@ -143,50 +142,50 @@ export function openCardEditorModal(opts: CardModalOptions): () => void {
                       .map(
                         (im, i) => `
                         <span class="badge badge-muted">
-                          ${escapeHtml(im.filename)} (${im.width}x${im.height})
+                          ${escapeHtml(im.filename)} (${im.width}×${im.height})
                           <button type="button" data-rm-img="${i}" style="border:none;background:transparent;color:var(--crimson);font-weight:700;margin-left:4px;">×</button>
                         </span>
                       `,
                       )
                       .join('')
-                  : '<span style="font-size:11px;color:var(--ink-muted);">Belum ada gambar (kartu tetap bisa disimpan sebagai kartu recall teks TA2).</span>'
+                  : '<span style="font-size:11px;color:var(--ink-muted);">No images yet (saved as text recall card).</span>'
               }
             </div>
           </div>
 
           <div class="form-field">
-            <label>Daftar Label Bernomor (TA2 Latin & Sumber)</label>
+            <label>Numbered Labels (TA2 Latin & Source)</label>
             <div id="ce-labels-list" style="display:grid;gap:6px;">
               ${labels
                 .map(
                   (l, idx) => `
                   <div class="label-editor-row">
-                    <input type="text" data-lbl-key="${idx}" value="${escapeHtml(l.key)}" placeholder="No" />
-                    <input type="text" data-lbl-ta2="${idx}" value="${escapeHtml(l.ta2LatinDisplay)}" placeholder="Istilah TA2 Latin" />
-                    <input type="text" data-lbl-en="${idx}" value="${escapeHtml(l.sourceTextEn)}" placeholder="Istilah Asal / Catatan" />
-                    <button type="button" class="btn" style="padding:5px;" data-rm-lbl="${idx}">×</button>
+                    <input type="text" data-lbl-key="${idx}" value="${escapeHtml(l.key)}" placeholder="#" />
+                    <input type="text" data-lbl-ta2="${idx}" value="${escapeHtml(l.ta2LatinDisplay)}" placeholder="TA2 Latin" />
+                    <input type="text" data-lbl-en="${idx}" value="${escapeHtml(l.sourceTextEn)}" placeholder="English / Note" />
+                    <button type="button" class="btn" style="padding:0 8px;height:36px;" data-rm-lbl="${idx}">×</button>
                   </div>
                 `,
                 )
                 .join('')}
             </div>
-            <button type="button" class="btn" id="ce-add-lbl" style="margin-top:6px;">+ Baris Label</button>
+            <button type="button" class="btn" id="ce-add-lbl" style="margin-top:6px;">+ Add Label</button>
           </div>
 
           <div class="form-field">
-            <label for="ce-comment">Comment (Opsional)</label>
+            <label for="ce-comment">Comment (Optional)</label>
             <textarea id="ce-comment">${escapeHtml(formState.comment)}</textarea>
           </div>
 
           <div class="form-field">
-            <label for="ce-clinical">Clinical (Opsional)</label>
+            <label for="ce-clinical">Clinical (Optional)</label>
             <textarea id="ce-clinical">${escapeHtml(formState.clinical)}</textarea>
           </div>
         </div>
       </div>
       <div class="modal-footer">
-        <button type="button" class="btn" id="ce-cancel">Batal</button>
-        <button type="button" class="btn btn-primary" id="ce-save">Simpan Kartu</button>
+        <button type="button" class="btn" id="ce-cancel">Cancel</button>
+        <button type="button" class="btn btn-primary" id="ce-save">Save Card</button>
       </div>
     `;
 
@@ -239,7 +238,7 @@ export function openCardEditorModal(opts: CardModalOptions): () => void {
             order: workingImages.length + 1,
           });
         } catch (err) {
-          showToast(err instanceof Error ? err.message : 'Gagal memproses gambar');
+          showToast(err instanceof Error ? err.message : 'Failed to process image');
         }
       }
       render();
@@ -250,7 +249,7 @@ export function openCardEditorModal(opts: CardModalOptions): () => void {
       const titleTa2 = formState.titleTa2.trim();
       const titleEn = formState.titleEn.trim() || titleTa2;
       if (!titleTa2) {
-        showToast('Judul Latin TA2 wajib diisi.');
+        showToast('TA2 Latin Title is required.');
         return;
       }
 
@@ -353,15 +352,15 @@ export function openDeleteConfirmModal(
   backdrop.innerHTML = `
     <div class="modal-card" style="max-width:460px;">
       <div class="modal-header">
-        <h2>Hapus Kartu?</h2>
-        <button type="button" class="modal-close" id="del-close">Tutup</button>
+        <h2>Delete Card?</h2>
+        <button type="button" class="modal-close" id="del-close">Close</button>
       </div>
       <div class="modal-body">
-        <p style="margin-top:0;">Kartu <strong>${escapeHtml(card.back.titleTa2Converted)}</strong> (${escapeHtml(card.id)}) akan dihapus dari IndexedDB beserta antrean aktif dan riwayat undo terkait.</p>
+        <p style="margin-top:0;">Delete <strong>${escapeHtml(card.back.titleTa2Converted)}</strong> (${escapeHtml(card.id)}) from IndexedDB, queue, and undo history?</p>
       </div>
       <div class="modal-footer">
-        <button type="button" class="btn" id="del-cancel">Batal</button>
-        <button type="button" class="btn btn-primary" id="del-confirm">Ya, Hapus Kartu</button>
+        <button type="button" class="btn" id="del-cancel">Cancel</button>
+        <button type="button" class="btn btn-primary" id="del-confirm">Delete Card</button>
       </div>
     </div>
   `;
@@ -401,29 +400,29 @@ export function openResetModal(
   backdrop.innerHTML = `
     <div class="modal-card" style="max-width:500px;">
       <div class="modal-header">
-        <h2>Reset Progress Leitner</h2>
-        <button type="button" class="modal-close" id="rst-close">Tutup</button>
+        <h2>Reset Progress</h2>
+        <button type="button" class="modal-close" id="rst-close">Close</button>
       </div>
       <div class="modal-body">
         <p style="margin-top:0;font-size:13px;">
-          Semua kartu pada cakupan terpilih akan dikembalikan ke <strong>Box 1 (Belum)</strong>. Kartu custom dan hasil edit tetap aman, dan sistem otomatis membuat cadangan <code>pre_reset_backup</code> di IndexedDB.
+          Selected cards will return to <strong>Box 1 (Unseen)</strong>. Custom cards and edits stay safe, and an automatic <code>pre_reset_backup</code> is saved.
         </p>
         <div class="form-grid">
           <div class="form-field">
-            <label for="rst-scope">Cakupan Reset</label>
+            <label for="rst-scope">Reset Scope</label>
             <select id="rst-scope">
-              <option value="filtered">Filter Aktif Saja (${filteredCount} kartu)</option>
-              <option value="all">Seluruh Kartu (${totalCount} kartu)</option>
+              <option value="filtered">Active Filter (${filteredCount} cards)</option>
+              <option value="all">All Cards (${totalCount} cards)</option>
             </select>
           </div>
           <div class="form-field">
-            <label for="rst-confirm-input">Ketik "RESET" untuk mengaktifkan tombol</label>
+            <label for="rst-confirm-input">Type "RESET" to confirm</label>
             <input id="rst-confirm-input" type="text" placeholder="RESET" autocomplete="off" />
           </div>
         </div>
       </div>
       <div class="modal-footer">
-        <button type="button" class="btn" id="rst-cancel">Batal</button>
+        <button type="button" class="btn" id="rst-cancel">Cancel</button>
         <button type="button" class="btn btn-primary" id="rst-confirm" disabled>Reset Progress</button>
       </div>
     </div>
@@ -492,7 +491,7 @@ export function openExportModal(
     ? Object.entries(mountCfg.mounts)
         .map(
           ([id, m]) =>
-            `<li><code>${escapeHtml(id)}</code>: ${m.fileCount} plat (${(m.sizeBytes / (1024 * 1024)).toFixed(1)} MB) — ${m.cdnBaseUrl ? 'CDN Mounted' : 'Local /assets/plates/'}</li>`,
+            `<li><code>${escapeHtml(id)}</code>: ${m.fileCount} plates (${(m.sizeBytes / (1024 * 1024)).toFixed(1)} MB) — ${m.cdnBaseUrl ? 'CDN Mounted' : 'Local'}</li>`,
         )
         .join('')
     : '';
@@ -547,31 +546,31 @@ export function openExportModal(
 
     cardEl.innerHTML = `
       <div class="modal-header">
-        <h2>Ekspor Native Anki (.apkg) & TSV</h2>
-        <button type="button" class="modal-close" id="exp-close">Tutup</button>
+        <h2>Export Anki (.apkg) & TSV</h2>
+        <button type="button" class="modal-close" id="exp-close">Close</button>
       </div>
       <div class="modal-body">
         <div class="form-grid">
           <div class="form-field">
-            <label for="exp-kind">Mode Cakupan Ekspor</label>
+            <label for="exp-kind">Export Scope</label>
             <select id="exp-kind">
-              <option value="filtered" ${queryState.kind === 'filtered' ? 'selected' : ''}>Filter Aktif Saat Ini (${resolveQuery({ kind: 'filtered' }).cards.length} kartu)</option>
-              <option value="section" ${queryState.kind === 'section' ? 'selected' : ''}>Per Section Buku / Subtopik (Topografi)</option>
-              <option value="blok" ${queryState.kind === 'blok' ? 'selected' : ''}>Per Blok FK Unsoed (1.2 – 3.1)</option>
-              <option value="subblok" ${queryState.kind === 'subblok' ? 'selected' : ''} ${blokWithPrak.length === 0 ? 'disabled' : ''}>Per Sub-Blok / Praktikum (Dafstruk)</option>
-              <option value="box1" ${queryState.kind === 'box1' ? 'selected' : ''}>Status: Belum Saja · Box 1 (${resolveQuery({ kind: 'box1' }).cards.length} kartu)</option>
-              <option value="belum_setengah" ${queryState.kind === 'belum_setengah' ? 'selected' : ''}>Status: Belum + Setengah · Box 1 & 2 (${resolveQuery({ kind: 'belum_setengah' }).cards.length} kartu)</option>
-              <option value="box2" ${queryState.kind === 'box2' ? 'selected' : ''}>Status: Setengah Saja · Box 2 (${resolveQuery({ kind: 'box2' }).cards.length} kartu)</option>
-              <option value="box3" ${queryState.kind === 'box3' ? 'selected' : ''}>Status: Hafal Saja · Box 3 (${resolveQuery({ kind: 'box3' }).cards.length} kartu)</option>
-              <option value="all" ${queryState.kind === 'all' ? 'selected' : ''}>Seluruh Dek Aktif (${resolveQuery({ kind: 'all' }).cards.length} kartu)</option>
+              <option value="filtered" ${queryState.kind === 'filtered' ? 'selected' : ''}>Active Filter (${resolveQuery({ kind: 'filtered' }).cards.length} cards)</option>
+              <option value="section" ${queryState.kind === 'section' ? 'selected' : ''}>By Book Section / Subtopic</option>
+              <option value="blok" ${queryState.kind === 'blok' ? 'selected' : ''}>By Unsoed Blok (1.2 – 3.1)</option>
+              <option value="subblok" ${queryState.kind === 'subblok' ? 'selected' : ''} ${blokWithPrak.length === 0 ? 'disabled' : ''}>By Sub-Blok / Lab (Dafstruk)</option>
+              <option value="box1" ${queryState.kind === 'box1' ? 'selected' : ''}>Unseen · Box 1 (${resolveQuery({ kind: 'box1' }).cards.length} cards)</option>
+              <option value="belum_setengah" ${queryState.kind === 'belum_setengah' ? 'selected' : ''}>Not Mastered · Box 1 & 2 (${resolveQuery({ kind: 'belum_setengah' }).cards.length} cards)</option>
+              <option value="box2" ${queryState.kind === 'box2' ? 'selected' : ''}>Partial · Box 2 (${resolveQuery({ kind: 'box2' }).cards.length} cards)</option>
+              <option value="box3" ${queryState.kind === 'box3' ? 'selected' : ''}>Mastered · Box 3 (${resolveQuery({ kind: 'box3' }).cards.length} cards)</option>
+              <option value="all" ${queryState.kind === 'all' ? 'selected' : ''}>All Active Cards (${resolveQuery({ kind: 'all' }).cards.length} cards)</option>
             </select>
           </div>
 
           ${
             queryState.kind === 'section'
-              ? `<div style="display:grid;grid-template-columns:1fr 1fr;gap:8px;">
+              ? `<div class="export-two-col">
                   <div class="form-field">
-                    <label for="exp-sec">Pilih Section Buku</label>
+                    <label for="exp-sec">Book Section</label>
                     <select id="exp-sec">
                       ${taxonomy.topography
                         .map(
@@ -582,9 +581,9 @@ export function openExportModal(
                     </select>
                   </div>
                   <div class="form-field">
-                    <label for="exp-subtopic">Subtopik Dalam Buku</label>
+                    <label for="exp-subtopic">Subtopic</label>
                     <select id="exp-subtopic">
-                      <option value="ALL" ${queryState.subtopic === 'ALL' ? 'selected' : ''}>Semua Subtopik</option>
+                      <option value="ALL" ${queryState.subtopic === 'ALL' ? 'selected' : ''}>All Subtopics</option>
                       ${(secNode?.subtopics ?? [])
                         .map(
                           (s) =>
@@ -599,9 +598,9 @@ export function openExportModal(
 
           ${
             queryState.kind === 'blok' || queryState.kind === 'subblok'
-              ? `<div style="display:grid;grid-template-columns:${queryState.kind === 'subblok' ? '1fr 1fr' : '1fr'};gap:8px;">
+              ? `<div class="${queryState.kind === 'subblok' ? 'export-two-col' : ''}">
                   <div class="form-field">
-                    <label for="exp-blok">Pilih Blok FK Unsoed</label>
+                    <label for="exp-blok">Unsoed Blok</label>
                     <select id="exp-blok">
                       ${(queryState.kind === 'subblok' ? blokWithPrak : taxonomy.unsoedBloks)
                         .map(
@@ -614,9 +613,9 @@ export function openExportModal(
                   ${
                     queryState.kind === 'subblok'
                       ? `<div class="form-field">
-                          <label for="exp-prak">Pilih Sub-Blok / Praktikum</label>
+                          <label for="exp-prak">Sub-Blok / Lab</label>
                           <select id="exp-prak">
-                            <option value="ALL" ${queryState.praktikum === 'ALL' ? 'selected' : ''}>Semua Praktikum</option>
+                            <option value="ALL" ${queryState.praktikum === 'ALL' ? 'selected' : ''}>All Labs</option>
                             ${praktikums
                               .map(
                                 (p) =>
@@ -634,44 +633,44 @@ export function openExportModal(
           ${
             queryState.kind === 'section' || queryState.kind === 'blok' || queryState.kind === 'subblok'
               ? `<div class="form-field">
-                  <label for="exp-mastery">Filter Penguasaan Leitner (Opsional)</label>
+                  <label for="exp-mastery">Leitner Filter (Optional)</label>
                   <select id="exp-mastery">
-                    <option value="all" ${queryState.masteryFilter === 'all' ? 'selected' : ''}>Semua Status Box</option>
-                    <option value="belum_setengah" ${queryState.masteryFilter === 'belum_setengah' ? 'selected' : ''}>Hanya Belum Hafal (Box 1 + 2)</option>
-                    <option value="box1" ${queryState.masteryFilter === 'box1' ? 'selected' : ''}>Hanya Belum (Box 1)</option>
-                    <option value="box3" ${queryState.masteryFilter === 'box3' ? 'selected' : ''}>Hanya Hafal (Box 3)</option>
+                    <option value="all" ${queryState.masteryFilter === 'all' ? 'selected' : ''}>All Boxes</option>
+                    <option value="belum_setengah" ${queryState.masteryFilter === 'belum_setengah' ? 'selected' : ''}>Not Mastered (Box 1 + 2)</option>
+                    <option value="box1" ${queryState.masteryFilter === 'box1' ? 'selected' : ''}>Unseen Only (Box 1)</option>
+                    <option value="box3" ${queryState.masteryFilter === 'box3' ? 'selected' : ''}>Mastered Only (Box 3)</option>
                   </select>
                 </div>`
               : ''
           }
 
-          <div style="padding:10px 12px;background:var(--cream-muted);border:1px solid var(--border-strong);border-radius:3px;font-size:12px;">
-            <div><strong>Ringkasan Ekspor:</strong> ${escapeHtml(resolved.description)}</div>
+          <div style="padding:12px 14px;background:var(--cream);border:1px solid var(--border-crimson);border-radius:var(--radius-sm);font-size:12px;">
+            <div><strong>Summary:</strong> ${escapeHtml(resolved.description)}</div>
             <div class="tabular" style="margin-top:4px;color:var(--crimson);font-weight:700;">
-              ${resolved.cards.length} kartu · ${totalImages} gambar plat WebP
-              ${resolved.deckPrefix ? `· Deck Anki: ${escapeHtml(resolved.deckPrefix)}` : ''}
+              ${resolved.cards.length} cards · ${totalImages} WebP plates
+              ${resolved.deckPrefix ? `· Deck: ${escapeHtml(resolved.deckPrefix)}` : ''}
             </div>
           </div>
 
           <div id="exp-status" style="font-size:12px;color:var(--crimson);font-weight:700;min-height:18px;">
-            ${empty ? 'Tidak ada kartu pada cakupan ini.' : ''}
+            ${empty ? 'No cards in this scope.' : ''}
           </div>
 
           <div style="display:grid;gap:8px;">
             <button type="button" class="btn btn-primary" id="exp-apkg" ${empty || isBusy ? 'disabled' : ''}>
-              Unduh Native Anki (.apkg) — Lengkap dengan Gambar Plat
+              Download Native Anki (.apkg)
             </button>
             <div style="display:flex;gap:8px;flex-wrap:wrap;">
-              <button type="button" class="btn" id="exp-tsv" ${empty || isBusy ? 'disabled' : ''}>Unduh .tsv (Anki 2.1.54+)</button>
-              <button type="button" class="btn" id="exp-copy-tsv" ${empty || isBusy ? 'disabled' : ''}>Salin TSV</button>
-              <button type="button" class="btn" id="exp-media-zip" ${totalImages === 0 || isBusy ? 'disabled' : ''}>Unduh Media .zip (${totalImages})</button>
+              <button type="button" class="btn" id="exp-tsv" ${empty || isBusy ? 'disabled' : ''}>Download .tsv</button>
+              <button type="button" class="btn" id="exp-copy-tsv" ${empty || isBusy ? 'disabled' : ''}>Copy TSV</button>
+              <button type="button" class="btn" id="exp-media-zip" ${totalImages === 0 || isBusy ? 'disabled' : ''}>Media .zip (${totalImages})</button>
             </div>
           </div>
 
           ${
             mountSummary
-              ? `<div style="padding:10px;background:var(--cream-muted);border:1px solid var(--border);border-radius:3px;font-size:11px;">
-                  <strong>Status Asset Mounts (GitHub &lt; 500 file/repo &amp; Vercel Ready):</strong>
+              ? `<div style="padding:10px 12px;background:var(--cream);border:1px solid var(--border);border-radius:var(--radius-sm);font-size:11px;">
+                  <strong>Asset Mounts (Multi-Repo &lt; 500 files/repo):</strong>
                   <ul style="margin:6px 0 0;padding-left:18px;">${mountSummary}</ul>
                 </div>`
               : ''
@@ -679,7 +678,7 @@ export function openExportModal(
         </div>
       </div>
       <div class="modal-footer">
-        <button type="button" class="btn" id="exp-done">Tutup</button>
+        <button type="button" class="btn" id="exp-done">Close</button>
       </div>
     `;
 
@@ -720,7 +719,7 @@ export function openExportModal(
       try {
         await fn();
       } catch (err) {
-        statusEl.textContent = err instanceof Error ? err.message : 'Ekspor gagal.';
+        statusEl.textContent = err instanceof Error ? err.message : 'Export failed.';
       } finally {
         isBusy = false;
         render();
@@ -729,35 +728,35 @@ export function openExportModal(
 
     cardEl.querySelector('#exp-apkg')?.addEventListener('click', () => {
       void runAction(async () => {
-        statusEl.textContent = 'Memuat modul SQLite WASM & JSZip...';
+        statusEl.textContent = 'Loading SQLite WASM & JSZip...';
         await handlers.onExportApkg({ ...queryState }, (msg) => {
           statusEl.textContent = msg;
         });
-        showToast('File .apkg berhasil dibuat dan diunduh!');
+        showToast('.apkg downloaded.');
       });
     });
 
     cardEl.querySelector('#exp-tsv')?.addEventListener('click', () => {
       void runAction(async () => {
         await handlers.onExportTsv({ ...queryState });
-        showToast('File .tsv berhasil diunduh.');
+        showToast('.tsv downloaded.');
       });
     });
 
     cardEl.querySelector('#exp-copy-tsv')?.addEventListener('click', () => {
       void runAction(async () => {
         await handlers.onCopyTsv({ ...queryState });
-        showToast('TSV disalin ke clipboard.');
+        showToast('TSV copied.');
       });
     });
 
     cardEl.querySelector('#exp-media-zip')?.addEventListener('click', () => {
       void runAction(async () => {
-        statusEl.textContent = 'Mengemas media gambar ke ZIP...';
+        statusEl.textContent = 'Packing media ZIP...';
         await handlers.onExportMediaZip({ ...queryState }, (msg) => {
           statusEl.textContent = msg;
         });
-        showToast('File media .zip berhasil diunduh!');
+        showToast('Media .zip downloaded.');
       });
     });
 

@@ -50,7 +50,7 @@ export async function saveCardToDb(card: Card): Promise<void> {
     await db.put('cards', card);
   } catch (err) {
     if (err instanceof DOMException && err.name === 'QuotaExceededError') {
-      throw new Error('Kuota penyimpanan browser penuh (QuotaExceededError). Segera ekspor .apkg sebagai cadangan.');
+      throw new Error('Browser storage quota exceeded. Please export an .apkg backup.');
     }
     throw err;
   }
@@ -63,7 +63,7 @@ export async function saveManyCardsToDb(cards: Card[]): Promise<void> {
     await Promise.all([...cards.map((c) => tx.store.put(c)), tx.done]);
   } catch (err) {
     if (err instanceof DOMException && err.name === 'QuotaExceededError') {
-      throw new Error('Kuota penyimpanan browser penuh (QuotaExceededError). Segera ekspor .apkg sebagai cadangan.');
+      throw new Error('Browser storage quota exceeded. Please export an .apkg backup.');
     }
     throw err;
   }
@@ -80,7 +80,7 @@ export async function saveImageBlob(assetId: string, blob: Blob): Promise<void> 
     await db.put('image_blobs', blob, assetId);
   } catch (err) {
     if (err instanceof DOMException && err.name === 'QuotaExceededError') {
-      throw new Error('Kuota penyimpanan gambar penuh (QuotaExceededError). Hapus gambar tak terpakai atau ekspor .apkg.');
+      throw new Error('Image storage quota exceeded. Remove unused images or export .apkg.');
     }
     throw err;
   }
@@ -141,7 +141,7 @@ export async function compressImageToWebP(file: File): Promise<{ blob: Blob; wid
   if (typeof OffscreenCanvas !== 'undefined') {
     const canvas = new OffscreenCanvas(width, height);
     const ctx = canvas.getContext('2d');
-    if (!ctx) throw new Error('Gagal inisialisasi OffscreenCanvas');
+    if (!ctx) throw new Error('Failed to initialize OffscreenCanvas');
     ctx.drawImage(bitmap, 0, 0, width, height);
     bitmap.close();
     const blob = await canvas.convertToBlob({ type: 'image/webp', quality: 0.82 });
@@ -152,7 +152,7 @@ export async function compressImageToWebP(file: File): Promise<{ blob: Blob; wid
   canvas.width = width;
   canvas.height = height;
   const ctx = canvas.getContext('2d');
-  if (!ctx) throw new Error('Gagal inisialisasi Canvas');
+  if (!ctx) throw new Error('Failed to initialize Canvas');
   ctx.drawImage(bitmap, 0, 0, width, height);
   bitmap.close();
   const blob = await new Promise<Blob>((resolve, reject) => {

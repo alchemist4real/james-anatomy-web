@@ -12,6 +12,9 @@ export default defineConfig({
           if (id.includes('jszip') || id.includes('sql.js')) {
             return 'anki-export';
           }
+          if (id.includes('qrcode') || id.includes('jsqr')) {
+            return 'qr-sync';
+          }
           return undefined;
         },
       },

@@ -88,7 +88,7 @@ export async function resolveCardImageSrc(img: CardImageRef): Promise<string> {
     }
     const blob = await getImageBlob(img.assetId);
     if (!blob) {
-      throw new Error(`Blob gambar tidak ditemukan di IndexedDB: ${img.assetId}`);
+      throw new Error(`Image blob not found in IndexedDB: ${img.assetId}`);
     }
     const url = URL.createObjectURL(blob);
     return touchLru(img.assetId, url);
@@ -114,7 +114,7 @@ export async function fetchImageBlob(img: CardImageRef): Promise<Blob> {
     }
   }
   if (!res.ok) {
-    throw new Error(`Gagal memuat aset gambar ${img.filename} (${res.status})`);
+    throw new Error(`Failed to fetch image asset ${img.filename} (${res.status})`);
   }
   return res.blob();
 }

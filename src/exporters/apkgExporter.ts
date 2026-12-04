@@ -33,7 +33,7 @@ export function buildCardBackHtml(card: Card): string {
 
   const attrs =
     card.back.structuredAttributes && Object.keys(card.back.structuredAttributes).length > 0
-      ? `<div class="block"><h4>Atribut</h4>${Object.entries(card.back.structuredAttributes)
+      ? `<div class="block"><h4>Attributes</h4>${Object.entries(card.back.structuredAttributes)
           .map(([k, v]) => `<div><b>${escapeHtml(k)}:</b> ${escapeHtml(v)}</div>`)
           .join('')}</div>`
       : '';
@@ -63,7 +63,7 @@ export function getCardDeckName(
   if (deckPrefix) {
     return deckPrefix;
   }
-  const sec = taxonomy.topography.find((t) => t.id === card.topographyNodeId)?.title ?? 'Umum';
+  const sec = taxonomy.topography.find((t) => t.id === card.topographyNodeId)?.title ?? 'General';
   return `James's Anatomy::${sec}`;
 }
 
@@ -74,9 +74,9 @@ export async function exportApkg(
   deckPrefix?: string,
 ): Promise<Blob> {
   if (cards.length === 0) {
-    throw new Error('Tidak ada kartu untuk diekspor.');
+    throw new Error('No cards selected for export.');
   }
-  onProgress('Memuat SQLite WASM & JSZip...');
+  onProgress('Loading SQLite WASM & JSZip...');
   const [{ default: initSqlJs }, { default: JSZip }] = await Promise.all([
     import('sql.js'),
     import('jszip'),
@@ -240,16 +240,16 @@ export async function exportApkg(
         { name: 'Back', ord: 1, sticky: false, rtl: false, font: 'Helvetica', size: 16, media: [] },
       ],
       css: `
-        .card { font-family: "Helvetica Neue", Helvetica, Arial, sans-serif; background: #FCF0D6; color: #24060C; text-align: left; padding: 14px; }
+        .card { font-family: "Helvetica Neue", Helvetica, Arial, sans-serif; background: #FCF0D6; color: #1C0A0E; text-align: left; padding: 14px; }
         .ja-front { text-align: center; }
         .ja-front img { max-width: 100%; height: auto; border: 1px solid rgba(180,0,35,0.25); }
         h2 { color: #B40023; margin: 0 0 4px; font-size: 19px; }
-        .en-sub { color: #5C2A33; font-size: 13px; margin-bottom: 10px; }
+        .en-sub { color: #7A545C; font-size: 13px; margin-bottom: 10px; }
         .ja-list { list-style: none; padding: 0; margin: 0; }
         .ja-list li { padding: 4px 0; border-bottom: 1px solid rgba(180,0,35,0.18); font-size: 15px; }
-        .badge { display: inline-block; min-width: 22px; text-align: center; background: #B40023; color: #FCF0D6; font-weight: 700; font-size: 12px; padding: 1px 5px; border-radius: 2px; margin-right: 6px; }
-        .sub { color: #5C2A33; font-size: 12px; }
-        .block { margin-top: 10px; padding: 8px 10px; background: #F2E2C1; border-left: 3px solid #B40023; font-size: 13px; }
+        .badge { display: inline-block; min-width: 22px; text-align: center; background: #B40023; color: #FCF0D6; font-weight: 700; font-size: 12px; padding: 1px 5px; border-radius: 999px; margin-right: 6px; }
+        .sub { color: #7A545C; font-size: 12px; }
+        .block { margin-top: 10px; padding: 8px 10px; background: #FFFDF7; border-left: 3px solid #B40023; font-size: 13px; }
         .block h4 { margin: 0 0 4px; color: #B40023; font-size: 11px; text-transform: uppercase; }
       `,
       latexPre: '',
@@ -306,7 +306,7 @@ export async function exportApkg(
   for (let i = 0; i < cards.length; i++) {
     const c = cards[i];
     if (i % 10 === 0) {
-      onProgress(`Mengemas kartu ${i + 1} / ${cards.length}...`);
+      onProgress(`Packing card ${i + 1} / ${cards.length}...`);
     }
 
     const frontHtml = buildCardFrontHtml(c);
@@ -317,7 +317,7 @@ export async function exportApkg(
     const nid = nowMs + i * 2;
     const cid = nid + 1;
     const did = deckIdMap.get(getCardDeckName(c, taxonomy, deckPrefix)) ?? 1;
-    const statusTag = c.leitner.box === 3 ? 'status::hafal' : c.leitner.box === 2 ? 'status::setengah' : 'status::belum';
+    const statusTag = c.leitner.box === 3 ? 'status::mastered' : c.leitner.box === 2 ? 'status::partial' : 'status::unseen';
     const tagsStr = ` ${[...c.tags, statusTag].join(' ')} `;
 
     insertNote.run([nid, `JA-${c.id}`, MODEL_ID, nowSec, tagsStr, flds, sfld, csum]);
@@ -338,7 +338,7 @@ export async function exportApkg(
   insertNote.free();
   insertCard.free();
 
-  onProgress('Menyusun arsip .apkg...');
+  onProgress('Generating .apkg archive...');
   const sqliteBytes = db.export();
   db.close();
 
