@@ -1479,27 +1479,46 @@ button {
 }
 
 @media (max-width: 639px) {
+  :root {
+    --topbar-h: 48px;
+  }
+
   .topbar {
     display: flex;
-    flex-wrap: wrap;
+    flex-wrap: nowrap;
+    align-items: center;
     justify-content: space-between;
-    padding: 6px 10px;
-    gap: 5px;
+    height: 48px;
+    min-height: 48px;
+    padding: 0 10px;
+    gap: 6px;
   }
 
   .topbar-left {
-    order: 1;
-  }
-
-  .topbar-right {
-    order: 2;
-    gap: 4px;
+    flex: 0 0 auto;
   }
 
   .topbar-center {
-    order: 3;
-    width: 100%;
+    flex: 1 1 auto;
+    min-width: 0;
     justify-content: center;
+    gap: 4px;
+  }
+
+  .topbar-right {
+    flex: 0 0 auto;
+    gap: 4px;
+  }
+
+  .accuracy-chip,
+  .live-sync-dot .live-txt {
+    display: none;
+  }
+
+  #btn-open-dafstruk,
+  #btn-add-card,
+  #btn-export {
+    display: none;
   }
 
   .brand-btn {
