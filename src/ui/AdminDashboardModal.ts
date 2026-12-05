@@ -471,7 +471,7 @@ export function openAdminDashboardModal(opts: AdminDashboardModalOptions): () =>
                                   ${escapeHtml(formatStudyDuration(rec.studySeconds))} · ${rec.cardsReviewed} reviews
                                 </span>
                                 <span class="tabular" style="color:var(--ink-muted);font-size:11px;">
-                                  Hafal ${rec.masteredCount} · Partial ${rec.partialCount} · Again ${rec.againCount}
+                                  Mastered ${rec.masteredCount} · Partial ${rec.partialCount} · Again ${rec.againCount}
                                 </span>
                               </div>
                             `,
