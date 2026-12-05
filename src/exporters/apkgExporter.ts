@@ -1,6 +1,6 @@
 import type { Card, TaxonomyData } from '../types';
 import { escapeHtml } from '../core/dom';
-import { fetchImageBlob } from '../core/assetResolver';
+import { prefetchImagesConcurrent } from '../core/assetResolver';
 
 const MODEL_ID = 1764800123456;
 
@@ -14,17 +14,21 @@ function hashStrToInt(input: string, mod = 2147000000): number {
 }
 
 async function computeAnkiChecksum(plainText: string): Promise<number> {
-  const data = new TextEncoder().encode(plainText.trim());
-  const digest = await crypto.subtle.digest('SHA-1', data);
-  const bytes = new Uint8Array(digest);
-  const hex = Array.from(bytes.slice(0, 4))
-    .map((b) => b.toString(16).padStart(2, '0'))
-    .join('');
-  return parseInt(hex, 16);
+  const normalized = plainText.trim();
+  if (typeof crypto !== 'undefined' && crypto.subtle) {
+    const data = new TextEncoder().encode(normalized);
+    const digest = await crypto.subtle.digest('SHA-1', data);
+    const bytes = new Uint8Array(digest);
+    const hex = Array.from(bytes.slice(0, 4))
+      .map((b) => b.toString(16).padStart(2, '0'))
+      .join('');
+    return parseInt(hex, 16);
+  }
+  return hashStrToInt(normalized, 0x7fffffff);
 }
 
 export function buildCardBackHtml(card: Card): string {
-  const labels = card.back.labelAnswers
+  const labels = (card.back.labelAnswers ?? [])
     .map(
       (l) =>
         `<li><span class="badge">${escapeHtml(l.key)}</span> <strong>${escapeHtml(l.ta2LatinDisplay)}</strong> <span class="sub">(${escapeHtml(l.sourceTextEn)})</span></li>`,
@@ -49,8 +53,9 @@ export function buildCardBackHtml(card: Card): string {
 }
 
 export function buildCardFrontHtml(card: Card): string {
-  if (card.front.images.length > 0) {
-    return card.front.images.map((im) => `<img src="${escapeHtml(im.filename)}">`).join('<br>');
+  const images = card.front.images ?? [];
+  if (images.length > 0) {
+    return images.map((im) => `<img src="${escapeHtml(im.filename)}">`).join('<br>');
   }
   return `<div class="ja-prompt">${escapeHtml(card.front.textPrompt || card.back.titleTa2Converted)}</div>`;
 }
@@ -82,9 +87,12 @@ export async function exportApkg(
     import('jszip'),
   ]);
 
-  const SQL = await initSqlJs({
-    locateFile: () => '/wasm/sql-wasm.wasm',
-  });
+  const baseUrl = import.meta.env?.BASE_URL || '/';
+  const wasmUrl = `${baseUrl.replace(/\/+$/, '')}/wasm/sql-wasm.wasm`;
+  const [SQL, mediaPrefetch] = await Promise.all([
+    initSqlJs({ locateFile: () => wasmUrl }),
+    prefetchImagesConcurrent(cards, onProgress, 12),
+  ]);
 
   const db = new SQL.Database();
   const nowDate = new Date();
@@ -303,47 +311,62 @@ export async function exportApkg(
   const addedFilenames = new Map<string, string>();
   let mediaIdx = 0;
 
-  for (let i = 0; i < cards.length; i++) {
-    const c = cards[i];
-    if (i % 10 === 0) {
-      onProgress(`Packing card ${i + 1} / ${cards.length}...`);
-    }
+  let sqliteBytes: Uint8Array;
+  try {
+    for (let i = 0; i < cards.length; i++) {
+      const c = cards[i];
+      if (i % 15 === 0 || i === cards.length - 1) {
+        onProgress(`Packing card ${i + 1} / ${cards.length}...`);
+      }
+      if (i > 0 && i % 40 === 0) {
+        await new Promise<void>((resolve) => setTimeout(resolve, 0));
+      }
 
-    const frontHtml = buildCardFrontHtml(c);
-    const backHtml = buildCardBackHtml(c);
-    const flds = `${frontHtml}\x1f${backHtml}`;
-    const sfld = c.back.titleTa2Converted;
-    const csum = await computeAnkiChecksum(sfld);
-    const nid = nowMs + i * 2;
-    const cid = nid + 1;
-    const did = deckIdMap.get(getCardDeckName(c, taxonomy, deckPrefix)) ?? 1;
-    const statusTag = c.leitner.box === 3 ? 'status::mastered' : c.leitner.box === 2 ? 'status::partial' : 'status::unseen';
-    const tagsStr = ` ${[...c.tags, statusTag].join(' ')} `;
+      const frontHtml = buildCardFrontHtml(c);
+      const backHtml = buildCardBackHtml(c);
+      const flds = `${frontHtml}\x1f${backHtml}`;
+      const sfld = c.back.titleTa2Converted;
+      const csum = await computeAnkiChecksum(sfld);
+      const nid = nowMs + i * 2;
+      const cid = nid + 1;
+      const did = deckIdMap.get(getCardDeckName(c, taxonomy, deckPrefix)) ?? 1;
+      const statusTag = c.leitner.box === 3 ? 'status::mastered' : c.leitner.box === 2 ? 'status::partial' : 'status::unseen';
+      const tagsStr = ` ${[...(c.tags ?? []), statusTag].join(' ')} `;
 
-    insertNote.run([nid, `JA-${c.id}`, MODEL_ID, nowSec, tagsStr, flds, sfld, csum]);
-    insertCard.run([cid, nid, did, nowSec, i + 1, c.leitner.totalReviews, c.leitner.lapses]);
+      insertNote.run([nid, `JA-${c.id}`, MODEL_ID, nowSec, tagsStr, flds, sfld, csum]);
+      insertCard.run([cid, nid, did, nowSec, i + 1, c.leitner.totalReviews, c.leitner.lapses]);
 
-    for (const img of c.front.images) {
-      if (!addedFilenames.has(img.filename)) {
-        const blob = await fetchImageBlob(img);
+      for (const img of c.front.images ?? []) {
+        if (!img.filename || addedFilenames.has(img.filename)) continue;
+        const blob = mediaPrefetch.blobs.get(img.filename);
+        if (!blob) continue;
         const buf = await blob.arrayBuffer();
         const key = String(mediaIdx++);
         mediaMap[key] = img.filename;
         addedFilenames.set(img.filename, key);
-        zip.file(key, buf);
+        zip.file(key, buf, { compression: 'STORE' });
       }
     }
+
+    insertNote.free();
+    insertCard.free();
+
+    onProgress(
+      mediaPrefetch.failedCount > 0
+        ? `Generating .apkg archive (${mediaPrefetch.failedCount} missing media skipped)...`
+        : 'Generating .apkg archive...',
+    );
+    sqliteBytes = db.export();
+  } finally {
+    db.close();
   }
 
-  insertNote.free();
-  insertCard.free();
+  if (!sqliteBytes || sqliteBytes.byteLength === 0) {
+    throw new Error('Generated SQLite collection.anki2 database is empty.');
+  }
 
-  onProgress('Generating .apkg archive...');
-  const sqliteBytes = db.export();
-  db.close();
-
-  zip.file('collection.anki2', sqliteBytes);
-  zip.file('media', JSON.stringify(mediaMap));
+  zip.file('collection.anki2', sqliteBytes, { compression: 'DEFLATE' });
+  zip.file('media', JSON.stringify(mediaMap), { compression: 'DEFLATE' });
 
   return zip.generateAsync({ type: 'blob', compression: 'DEFLATE' });
 }

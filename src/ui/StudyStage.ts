@@ -1,4 +1,4 @@
-import type { Card, MasteryBox, StudyFace, TaxonomyData } from '../types';
+import type { Card, FlipDisplayMode, MasteryBox, StudyFace, TaxonomyData } from '../types';
 import { escapeHtml } from '../core/dom';
 import { resolveCardImageSrc, resolveMountFallbackUrl } from '../core/assetResolver';
 import { UI_ICONS } from './icons';
@@ -6,6 +6,7 @@ import { UI_ICONS } from './icons';
 export interface StudyStageProps {
   card: Card | null;
   face: StudyFace;
+  flipMode?: FlipDisplayMode;
   queueIndex: number;
   queueLength: number;
   canUndo: boolean;
@@ -33,15 +34,20 @@ export interface StudyStageProps {
 const SWIPE_COMMIT_PX = 72;
 const SWIPE_STAMP_PX = 24;
 
+let lastRenderedCardId: string | null = null;
+let lastRenderedFace: StudyFace | null = null;
+
 export function renderStudyStage(container: HTMLElement, props: StudyStageProps): void {
   const { card } = props;
   if (!card) {
+    lastRenderedCardId = null;
+    lastRenderedFace = null;
     container.innerHTML = `
-      <main class="study-stage" style="justify-content:center;align-items:center;">
+      <main class="study-stage ja-view-enter" style="justify-content:center;align-items:center;">
         <div class="text-front-card">
           <span class="badge badge-crimson">Empty Queue</span>
           <h2>No cards match this filter</h2>
-          <p style="font-size:13px;color:var(--ink-muted);margin-bottom:16px;">
+          <p style="color:var(--ink-muted);margin-bottom:16px;">
             All cards here are done or excluded by active filters.
           </p>
           <div style="display:flex;gap:8px;justify-content:center;flex-wrap:wrap;">
@@ -57,6 +63,29 @@ export function renderStudyStage(container: HTMLElement, props: StudyStageProps)
     container.querySelector('#btn-empty-add')?.addEventListener('click', props.onAddCard);
     return;
   }
+
+  const flipMode: FlipDisplayMode =
+    props.flipMode ??
+    (document.documentElement.getAttribute('data-flip') === 'single-side'
+      ? 'single-side'
+      : 'side-by-side');
+
+  const isFreshStudyMount = !container.querySelector('.study-stage');
+  const isFlipTransition = lastRenderedCardId === card.id && lastRenderedFace !== props.face;
+  const isCardChange = lastRenderedCardId !== card.id;
+  lastRenderedCardId = card.id;
+  lastRenderedFace = props.face;
+
+  const surfaceClasses = [
+    'card-surface',
+    props.face === 'back' ? 'is-flipped' : '',
+    flipMode === 'single-side' ? 'is-single-side' : '',
+    isFlipTransition ? 'card-anim-flip' : isCardChange ? 'card-anim-enter' : '',
+  ]
+    .filter(Boolean)
+    .join(' ');
+
+  const faceSwapClass = isFlipTransition || isCardChange ? 'face-anim-swap' : '';
 
   const secTitle =
     props.taxonomy.topography.find((t) => t.id === card.topographyNodeId)?.title ??
@@ -79,12 +108,12 @@ export function renderStudyStage(container: HTMLElement, props: StudyStageProps)
   const renderImagePane = (paneId: string, extraClass = '') => {
     if (!activeImg) {
       return `
-        <div class="${extraClass}" id="${paneId}" style="display:flex;align-items:center;justify-content:center;padding:24px;background:var(--cream-plate);">
+        <div class="${extraClass}" id="${paneId}">
           ${paneId === 'back-pane' ? `<button type="button" class="btn mobile-close-peek" data-stop-flip="true" id="btn-close-peek">← Answers</button>` : ''}
           <div class="text-front-card">
             <span class="badge badge-ochre">${escapeHtml(covLabel)}</span>
             <h2>${escapeHtml(card.front.textPrompt || card.back.titleSourceEn)}</h2>
-            <p style="font-size:13px;color:var(--ink-muted);">
+            <p style="color:var(--ink-muted);">
               Text recall card without image. Tap <strong>Edit</strong> to attach an image, or tap card to flip.
             </p>
           </div>
@@ -176,7 +205,7 @@ export function renderStudyStage(container: HTMLElement, props: StudyStageProps)
       dafSamples.length > 0
         ? `<div class="attr-block">
             <h4>Dafstruk Links (${card.dafstrukEntryCount ?? dafSamples.length} items)</h4>
-            <div style="display:grid;gap:4px;font-size:12px;">
+            <div style="display:grid;gap:4px;font-size:calc(12px * var(--font-scale));">
               ${dafSamples
                 .map(
                   (d) =>
@@ -187,13 +216,20 @@ export function renderStudyStage(container: HTMLElement, props: StudyStageProps)
           </div>`
         : '';
 
+    const peekBarClasses = [
+      'mobile-peek-bar',
+      flipMode === 'single-side' ? 'single-side-peek-bar' : '',
+    ]
+      .filter(Boolean)
+      .join(' ');
+
     return `
       <div class="back-answer-pane" id="ja-back-answers">
         ${
           hasImages
-            ? `<div class="mobile-peek-bar" data-stop-flip="true">
+            ? `<div class="${peekBarClasses}" data-stop-flip="true">
                 <button type="button" class="btn" id="btn-mobile-peek">
-                  ${UI_ICONS.eye}<span>Peek Plate</span>
+                  ${UI_ICONS.eye}<span>${props.mobilePeeking ? 'Hide Plate' : 'Peek Plate'}</span>
                 </button>
               </div>`
             : ''
@@ -235,13 +271,13 @@ export function renderStudyStage(container: HTMLElement, props: StudyStageProps)
       </div>
     </div>
 
-    <main class="study-stage">
-      <div class="card-surface" id="ja-card-surface" title="${props.face === 'front' ? 'Tap card to flip · Swipe → Mastered / ← Partial / ↑ Again' : 'Tap card to flip back · Swipe → Mastered / ← Partial / ↑ Again'}">
+    <main class="study-stage ${isFreshStudyMount ? 'ja-view-enter' : ''}">
+      <div class="${surfaceClasses}" id="ja-card-surface" data-flip="${flipMode}" title="${props.face === 'front' ? 'Tap card to flip · Swipe → Mastered / ← Partial / ↑ Again' : 'Tap card to flip back · Swipe → Mastered / ← Partial / ↑ Again'}">
         <div id="ja-swipe-stamp" class="swipe-stamp" aria-hidden="true"></div>
         ${
           props.face === 'front'
-            ? renderImagePane('front-pane', 'front-viewer')
-            : `<div class="back-layout">
+            ? renderImagePane('front-pane', ['front-viewer', faceSwapClass].filter(Boolean).join(' '))
+            : `<div class="${['back-layout', faceSwapClass].filter(Boolean).join(' ')}">
                 ${renderImagePane('back-pane', `back-image-pane ${props.mobilePeeking ? 'mobile-peeking' : ''}`)}
                 ${renderBackAnswers()}
               </div>`
@@ -500,6 +536,7 @@ export function renderStudyStage(container: HTMLElement, props: StudyStageProps)
           }
         }
         if (swiping) {
+          cardSurfaceEl.classList.remove('card-anim-flip', 'card-anim-enter');
           cardSurfaceEl.style.userSelect = 'none';
           window.getSelection()?.removeAllRanges();
         }

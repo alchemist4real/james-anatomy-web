@@ -3,6 +3,7 @@ dist
 dist-mounted
 public/assets/plates
 .local-repo-sim
+.local-accounts-sim
 .env
 .env.local
 .git

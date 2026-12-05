@@ -8,12 +8,15 @@ import type {
   CatalogAxis,
   DafstrukDataset,
   FilterState,
+  LeitnerState,
   MasteryBox,
   MountConfig,
   SessionStats,
   StudyFace,
   TaxonomyData,
   UnsoedBlokId,
+  UserAccountRecord,
+  UserPreferences,
 } from './types';
 import {
   deleteCardFromDb,
@@ -51,8 +54,33 @@ import {
   tryFetchRepoCards,
   verifyRepoPasscode,
 } from './core/repoStorage';
+import {
+  applyPreferencesToDom,
+  loadLocalPreferences,
+  normalizePreferences,
+  saveLocalPreferences,
+} from './core/preferences';
+import {
+  clearStoredAccount,
+  consumeLoginUrlParam,
+  createAccountApi,
+  elevateAccountApi,
+  fetchAdminUsersApi,
+  formatStudyDuration,
+  getCachedAccount,
+  getLocalDateKey,
+  getStoredAccountCode,
+  loginAccountApi,
+  pollAccountUpdatesApi,
+  syncAccountApi,
+} from './core/accountClient';
 import { renderTopDashboard } from './ui/TopDashboard';
-import { renderBookShelfCatalog } from './ui/BookShelfCatalog';
+import {
+  closeCatalogSearchPopover,
+  renderBookShelfCatalog,
+  updateCatalogSearchInPlace,
+  type BookShelfProps,
+} from './ui/BookShelfCatalog';
 import { nudgeFlipHint, renderStudyStage } from './ui/StudyStage';
 import {
   openCardEditorModal,
@@ -67,8 +95,11 @@ import {
 } from './ui/Modals';
 import { openDafstrukExplorerModal } from './ui/DafstrukExplorer';
 import { openProgressSyncModal } from './ui/ProgressSyncModal';
+import { openAccountModal } from './ui/AccountModal';
+import { openPreferencesModal } from './ui/PreferencesModal';
+import { openAdminDashboardModal } from './ui/AdminDashboardModal';
 
-const DATASET_VERSION = '2026.3';
+const DATASET_VERSION = '2026.4';
 
 const BOX_NAMES: Record<MasteryBox, string> = {
   1: 'Unseen (Box 1)',
@@ -78,6 +109,22 @@ const BOX_NAMES: Record<MasteryBox, string> = {
 
 function isRepoStoredCustomCard(card: Card): boolean {
   return card.origin === 'custom' && !card.id.startsWith('DAF-');
+}
+
+function isPrivateCard(card: Card): boolean {
+  return card.origin === 'private';
+}
+
+function blobToDataUrl(blob: Blob): Promise<string> {
+  return new Promise((resolve, reject) => {
+    const reader = new FileReader();
+    reader.onload = () => {
+      if (typeof reader.result === 'string') resolve(reader.result);
+      else reject(new Error('Failed to read image data'));
+    };
+    reader.onerror = () => reject(new Error('Failed to encode private image'));
+    reader.readAsDataURL(blob);
+  });
 }
 
 class JamesAnatomyApp {
@@ -92,6 +139,7 @@ class JamesAnatomyApp {
   private view: AppView = 'catalog';
   private face: StudyFace = 'front';
   private compactMode = window.innerWidth < 640;
+  private preferences: UserPreferences = loadLocalPreferences();
 
   private filter: FilterState = createDefaultFilter();
   private queue: string[] = [];
@@ -113,15 +161,33 @@ class JamesAnatomyApp {
     failedCardIds: [],
   };
 
+  // Account & live telemetry state
+  private account: UserAccountRecord | null = null;
+  private syncState: 'offline' | 'syncing' | 'live' = 'offline';
+  private lastActivityTs = Date.now();
+  private pendingDeltaSeconds = 0;
+  private pendingReviewsDelta = { total: 0, mastered: 0, partial: 0, again: 0 };
+  private pendingProgressPatch = new Map<string, LeitnerState>();
+  private pendingForceProgressIds = new Set<string>();
+  private pendingReplacedProgress: Record<string, LeitnerState> | null = null;
+  private pendingPrivateCards = new Map<string, Card>();
+  private pendingRemovedPrivateIds = new Set<string>();
+  private pendingDeletedBuiltInIds = false;
+  private pendingPrefsSync: UserPreferences | null = null;
+  private syncFlushTimer: number | null = null;
+  private syncInFlight = false;
+  private syncRescheduled = false;
+
   private closeOverlayFn: (() => void) | null = null;
 
   constructor(root: HTMLElement) {
     this.root = root;
+    applyPreferencesToDom(this.preferences);
   }
 
   async init(): Promise<void> {
     this.root.innerHTML = `
-      <div style="min-height:100dvh;display:flex;align-items:center;justify-content:center;font-weight:700;color:#FCF0D6;letter-spacing:0.06em;">
+      <div style="min-height:100dvh;display:flex;align-items:center;justify-content:center;font-weight:700;color:var(--cream);letter-spacing:0.06em;">
         LOADING JAMES'S ANATOMY...
       </div>
     `;
@@ -136,6 +202,18 @@ class JamesAnatomyApp {
       // Fallback to local /assets/plates/
     }
 
+    const urlLoginCode = consumeLoginUrlParam();
+    const initialCred = urlLoginCode ?? getStoredAccountCode();
+    const cachedAcct = !urlLoginCode ? getCachedAccount() : null;
+
+    if (cachedAcct && (!initialCred || cachedAcct.credentialCode === initialCred)) {
+      this.account = cachedAcct;
+      this.syncState = 'live';
+      this.preferences = normalizePreferences(cachedAcct.preferences);
+      saveLocalPreferences(this.preferences);
+      applyPreferencesToDom(this.preferences);
+    }
+
     const [storedVer, dbCards, dbTax, remoteRepoCards] = await Promise.all([
       getMeta<string>('datasetVersion'),
       getAllCardsFromDb(),
@@ -144,7 +222,7 @@ class JamesAnatomyApp {
     ]);
 
     if (dbCards.length > 0 && dbTax && storedVer === DATASET_VERSION) {
-      this.cards = dbCards;
+      this.cards = dbCards.filter((c) => !isPrivateCard(c));
       this.taxonomy = dbTax;
     } else {
       const [cardsRes, taxRes] = await Promise.all([
@@ -190,13 +268,10 @@ class JamesAnatomyApp {
       ]);
     }
 
-    // Reconcile remote GitHub storage repo cards as source of truth when online
+    // Merge remote shared storage repo cards when online
     if (remoteRepoCards !== null) {
       const prevById = new Map(this.cards.map((c) => [c.id, c]));
       const remoteIds = new Set(remoteRepoCards.map((c) => c.id));
-      const changed: Card[] = [];
-
-      // Keep built-in + DAF cards + synced remote repo custom cards
       const baseCards = this.cards.filter((c) => !isRepoStoredCustomCard(c) || remoteIds.has(c.id));
       const staleIds = this.cards
         .filter((c) => isRepoStoredCustomCard(c) && !remoteIds.has(c.id))
@@ -218,10 +293,31 @@ class JamesAnatomyApp {
         const idx = baseCards.findIndex((c) => c.id === rc.id);
         if (idx >= 0) baseCards[idx] = mergedCard;
         else baseCards.push(mergedCard);
-        changed.push(mergedCard);
       }
 
       this.cards = baseCards;
+    }
+
+    // Hydrate from cached account before optional network login refresh
+    if (this.account) {
+      this.applyAccountStateToMemory(this.account, { overwriteUnlistedBuiltIns: false });
+    }
+
+    // Attempt live login / refresh if credential URL param or stored session exists
+    if (initialCred) {
+      try {
+        const liveAcct = await loginAccountApi(initialCred);
+        await this.handleAccountLoaded(liveAcct, urlLoginCode ? 'url_login' : 'startup_refresh', false);
+        if (urlLoginCode) {
+          showToast(`Signed in as ${liveAcct.username}${liveAcct.role === 'admin' ? ' (Admin)' : ''}`);
+        }
+      } catch (err) {
+        if (urlLoginCode) {
+          showToast(err instanceof Error ? err.message : 'QR login failed.');
+        } else if (this.account) {
+          this.syncState = 'offline';
+        }
+      }
     }
 
     void this.ensureDafstrukLoaded().catch(() => {});
@@ -252,6 +348,7 @@ class JamesAnatomyApp {
       onBlockedGrade: () => nudgeFlipHint(),
     });
 
+    this.setupRealtimeTelemetry();
     this.rebuildQueue();
     this.render();
     this.registerServiceWorker();
@@ -261,6 +358,409 @@ class JamesAnatomyApp {
     if ('serviceWorker' in navigator && import.meta.env.PROD) {
       void navigator.serviceWorker.register('/sw.js').catch(() => {});
     }
+  }
+
+  private setupRealtimeTelemetry(): void {
+    const touchActivity = () => {
+      this.lastActivityTs = Date.now();
+    };
+    window.addEventListener('pointerdown', touchActivity, { passive: true });
+    window.addEventListener('keydown', touchActivity, { passive: true });
+    window.addEventListener('touchstart', touchActivity, { passive: true });
+
+    // Count active time every second while visible & recently active
+    window.setInterval(() => {
+      if (!this.account) return;
+      if (document.visibilityState !== 'visible') return;
+      if (Date.now() - this.lastActivityTs > 120_000) return;
+      this.pendingDeltaSeconds += 1;
+      if (this.pendingDeltaSeconds >= 12) {
+        this.scheduleAccountSync(0);
+      }
+    }, 1000);
+
+    // Realtime cross-device polling every 8s when visible
+    window.setInterval(() => {
+      void this.pollRemoteAccount();
+    }, 8000);
+
+    document.addEventListener('visibilitychange', () => {
+      if (document.visibilityState === 'visible') {
+        touchActivity();
+        void this.pollRemoteAccount();
+      } else if (this.account && this.hasDirtyAccountChanges()) {
+        this.flushWithKeepalive();
+      }
+    });
+
+    window.addEventListener('focus', () => {
+      touchActivity();
+      void this.pollRemoteAccount();
+    });
+
+    window.addEventListener('pagehide', () => {
+      if (this.account && this.hasDirtyAccountChanges()) {
+        this.flushWithKeepalive();
+      }
+    });
+  }
+
+  private hasDirtyContentChanges(): boolean {
+    return (
+      this.pendingReviewsDelta.total > 0 ||
+      this.pendingProgressPatch.size > 0 ||
+      this.pendingReplacedProgress !== null ||
+      this.pendingPrivateCards.size > 0 ||
+      this.pendingRemovedPrivateIds.size > 0 ||
+      this.pendingDeletedBuiltInIds ||
+      this.pendingPrefsSync !== null
+    );
+  }
+
+  private hasDirtyAccountChanges(): boolean {
+    return this.pendingDeltaSeconds > 0 || this.hasDirtyContentChanges();
+  }
+
+  private flushWithKeepalive(): void {
+    if (!this.account) return;
+    const progressPatch: Record<string, LeitnerState> = {};
+    for (const [id, st] of this.pendingProgressPatch.entries()) progressPatch[id] = st;
+    const privateCardsPatch = Array.from(this.pendingPrivateCards.values());
+    const removedPrivateCardIds = Array.from(this.pendingRemovedPrivateIds);
+    const forceProgressIds = Array.from(this.pendingForceProgressIds);
+    const payload: Record<string, unknown> = {
+      action: 'sync',
+      credentialCode: this.account.credentialCode,
+      dateKey: getLocalDateKey(),
+      deltaSeconds: this.pendingDeltaSeconds,
+      cardsReviewedDelta: this.pendingReviewsDelta.total,
+      masteredDelta: this.pendingReviewsDelta.mastered,
+      partialDelta: this.pendingReviewsDelta.partial,
+      againDelta: this.pendingReviewsDelta.again,
+      lastActiveAt: Date.now(),
+    };
+    if (Object.keys(progressPatch).length > 0) payload.progressPatch = progressPatch;
+    if (forceProgressIds.length > 0) payload.forceProgressIds = forceProgressIds;
+    if (this.pendingReplacedProgress !== null) payload.replacedProgress = this.pendingReplacedProgress;
+    if (privateCardsPatch.length > 0) payload.privateCardsPatch = privateCardsPatch;
+    if (removedPrivateCardIds.length > 0) payload.removedPrivateCardIds = removedPrivateCardIds;
+    if (this.pendingDeletedBuiltInIds) {
+      payload.deletedBuiltInIds = this.cards
+        .filter((c) => !isPrivateCard(c) && c.deletedAt !== null)
+        .map((c) => c.id);
+    }
+    if (this.pendingPrefsSync) payload.preferences = this.pendingPrefsSync;
+
+    try {
+      void fetch('/api/account', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify(payload),
+        keepalive: true,
+      });
+    } catch {
+      // ignore keepalive failure on unload
+    }
+  }
+
+  private scheduleAccountSync(delayMs = 250): void {
+    if (!this.account) return;
+    if (this.syncFlushTimer !== null) {
+      window.clearTimeout(this.syncFlushTimer);
+      this.syncFlushTimer = null;
+    }
+    if (delayMs === 0) {
+      void this.flushAccountSync();
+      return;
+    }
+    this.syncFlushTimer = window.setTimeout(() => {
+      this.syncFlushTimer = null;
+      void this.flushAccountSync();
+    }, delayMs);
+  }
+
+  private async flushAccountSync(): Promise<void> {
+    if (!this.account) return;
+    if (this.syncInFlight) {
+      this.syncRescheduled = true;
+      return;
+    }
+
+    if (!this.hasDirtyAccountChanges()) return;
+
+    this.syncInFlight = true;
+    this.syncState = 'syncing';
+    this.updateTopbarStatusBadgeDom();
+
+    const sentDeltaSec = this.pendingDeltaSeconds;
+    const sentRev = { ...this.pendingReviewsDelta };
+    const sentProgress = new Map(this.pendingProgressPatch);
+    const sentForceIds = new Set(this.pendingForceProgressIds);
+    const sentReplaced = this.pendingReplacedProgress;
+    const sentPrivPatch = new Map(this.pendingPrivateCards);
+    const sentPrivRemoved = new Set(this.pendingRemovedPrivateIds);
+    const sentDeletedBuiltIn = this.pendingDeletedBuiltInIds;
+    const sentPrefs = this.pendingPrefsSync;
+
+    this.pendingDeltaSeconds = 0;
+    this.pendingReviewsDelta = { total: 0, mastered: 0, partial: 0, again: 0 };
+    this.pendingProgressPatch.clear();
+    this.pendingForceProgressIds.clear();
+    this.pendingReplacedProgress = null;
+    this.pendingPrivateCards.clear();
+    this.pendingRemovedPrivateIds.clear();
+    this.pendingDeletedBuiltInIds = false;
+    this.pendingPrefsSync = null;
+
+    const progressPatchObj: Record<string, LeitnerState> = {};
+    for (const [id, st] of sentProgress.entries()) progressPatchObj[id] = st;
+
+    try {
+      const updatedAcct = await syncAccountApi({
+        credentialCode: this.account.credentialCode,
+        dateKey: getLocalDateKey(),
+        deltaSeconds: sentDeltaSec,
+        cardsReviewedDelta: sentRev.total,
+        masteredDelta: sentRev.mastered,
+        partialDelta: sentRev.partial,
+        againDelta: sentRev.again,
+        ...(Object.keys(progressPatchObj).length > 0 ? { progressPatch: progressPatchObj } : {}),
+        ...(sentForceIds.size > 0 ? { forceProgressIds: Array.from(sentForceIds) } : {}),
+        ...(sentReplaced !== null ? { replacedProgress: sentReplaced } : {}),
+        ...(sentPrivPatch.size > 0 ? { privateCardsPatch: Array.from(sentPrivPatch.values()) } : {}),
+        ...(sentPrivRemoved.size > 0 ? { removedPrivateCardIds: Array.from(sentPrivRemoved) } : {}),
+        ...(sentDeletedBuiltIn
+          ? {
+              deletedBuiltInIds: this.cards
+                .filter((c) => !isPrivateCard(c) && c.deletedAt !== null)
+                .map((c) => c.id),
+            }
+          : {}),
+        ...(sentPrefs ? { preferences: sentPrefs } : {}),
+        lastActiveAt: Date.now(),
+      });
+
+      this.account = updatedAcct;
+      this.syncState = 'live';
+      if (!this.hasDirtyContentChanges()) {
+        const changedDeck = this.mergeRemoteAccountIntoApp(updatedAcct);
+        const activeTag = document.activeElement?.tagName;
+        const typing = activeTag === 'INPUT' || activeTag === 'TEXTAREA';
+        if (changedDeck && !typing && this.closeOverlayFn === null) {
+          this.render();
+        }
+      }
+    } catch {
+      // Re-queue unsent deltas cleanly for next sync
+      this.pendingDeltaSeconds += sentDeltaSec;
+      this.pendingReviewsDelta.total += sentRev.total;
+      this.pendingReviewsDelta.mastered += sentRev.mastered;
+      this.pendingReviewsDelta.partial += sentRev.partial;
+      this.pendingReviewsDelta.again += sentRev.again;
+      for (const [id, st] of sentProgress.entries()) {
+        if (!this.pendingProgressPatch.has(id)) this.pendingProgressPatch.set(id, st);
+      }
+      for (const fid of sentForceIds) this.pendingForceProgressIds.add(fid);
+      if (sentReplaced !== null && this.pendingReplacedProgress === null) {
+        this.pendingReplacedProgress = sentReplaced;
+      }
+      for (const [id, card] of sentPrivPatch.entries()) {
+        if (!this.pendingPrivateCards.has(id)) this.pendingPrivateCards.set(id, card);
+      }
+      for (const rid of sentPrivRemoved) this.pendingRemovedPrivateIds.add(rid);
+      if (sentDeletedBuiltIn) this.pendingDeletedBuiltInIds = true;
+      if (sentPrefs && !this.pendingPrefsSync) this.pendingPrefsSync = sentPrefs;
+      this.syncState = 'offline';
+    } finally {
+      this.syncInFlight = false;
+      this.updateTopbarStatusBadgeDom();
+      if (this.syncRescheduled) {
+        this.syncRescheduled = false;
+        this.scheduleAccountSync(250);
+      }
+    }
+  }
+
+  private mergeRemoteAccountIntoApp(remoteAcct: UserAccountRecord): boolean {
+    const prevQueueIds = new Set(this.queue);
+    const changedDeck = this.applyAccountStateToMemory(remoteAcct, {
+      overwriteUnlistedBuiltIns: false,
+    });
+    this.account = remoteAcct;
+    this.applyLivePreferencesFromAccount(remoteAcct.preferences);
+
+    if (changedDeck) {
+      const modifiedPublic = this.cards.filter((c) => !isPrivateCard(c) && remoteAcct.progress[c.id]);
+      if (modifiedPublic.length > 0) {
+        void saveManyCardsToDb(modifiedPublic).catch(() => {});
+      }
+      const currentId = this.getCurrentCard()?.id;
+      const nextMatching = filterCards(this.cards, this.filter);
+      if (nextMatching.length !== prevQueueIds.size) {
+        this.rebuildQueue(this.view === 'study' ? currentId : undefined);
+      }
+    }
+    return changedDeck;
+  }
+
+  private async pollRemoteAccount(): Promise<void> {
+    if (!this.account) return;
+    if (document.visibilityState !== 'visible') return;
+    if (this.syncInFlight || this.hasDirtyContentChanges()) return;
+
+    try {
+      const res = await pollAccountUpdatesApi(this.account.credentialCode, this.account.updatedAt);
+      this.syncState = 'live';
+      if (!res.changed || !res.account) {
+        this.updateTopbarStatusBadgeDom();
+        return;
+      }
+
+      const changedDeck = this.mergeRemoteAccountIntoApp(res.account);
+
+      const activeTag = document.activeElement?.tagName;
+      const typing = activeTag === 'INPUT' || activeTag === 'TEXTAREA';
+      if (!typing && this.closeOverlayFn === null && changedDeck) {
+        this.render();
+      } else {
+        this.updateTopbarStatusBadgeDom();
+      }
+    } catch {
+      this.syncState = 'offline';
+      this.updateTopbarStatusBadgeDom();
+    }
+  }
+
+  private updateTopbarStatusBadgeDom(): void {
+    const badge = this.topbarEl?.querySelector<HTMLElement>('.live-sync-dot');
+    const accBtn = this.topbarEl?.querySelector<HTMLElement>('#btn-account');
+    if (badge) {
+      badge.className = `live-sync-dot is-${this.syncState}`;
+      const txt = badge.querySelector<HTMLElement>('.live-txt');
+      if (txt) {
+        txt.textContent =
+          this.syncState === 'live' ? 'Live' : this.syncState === 'syncing' ? 'Sync' : 'Offline';
+      }
+    }
+    if (accBtn && this.account) {
+      const todayTotal =
+        (this.account.dailyActivity[getLocalDateKey()]?.studySeconds ?? 0) +
+        this.pendingDeltaSeconds;
+      accBtn.title = `${this.account.username} · Today ${formatStudyDuration(todayTotal)}`;
+    }
+  }
+
+  private applyLivePreferencesFromAccount(prefs: UserPreferences): void {
+    const clean = normalizePreferences(prefs);
+    if (
+      clean.palette === this.preferences.palette &&
+      clean.fontFamily === this.preferences.fontFamily &&
+      clean.fontScale === this.preferences.fontScale &&
+      clean.flipMode === this.preferences.flipMode
+    ) {
+      return;
+    }
+    this.preferences = clean;
+    saveLocalPreferences(clean);
+    applyPreferencesToDom(clean);
+  }
+
+  private applyAccountStateToMemory(
+    acct: UserAccountRecord,
+    opts: { overwriteUnlistedBuiltIns: boolean },
+  ): boolean {
+    let structureChanged = false;
+    const deletedSet = new Set(acct.deletedBuiltInIds ?? []);
+
+    // Keep shared cards + reset/apply progress
+    const baseCards = this.cards.filter((c) => !isPrivateCard(c));
+    for (const c of baseCards) {
+      c.deletedAt = deletedSet.has(c.id) ? (c.deletedAt ?? acct.updatedAt) : null;
+      const remoteLeitner = acct.progress[c.id];
+      if (remoteLeitner) {
+        const localTs = c.leitner.lastReviewedAt ?? 0;
+        const remoteTs = remoteLeitner.lastReviewedAt ?? 0;
+        if (opts.overwriteUnlistedBuiltIns || remoteTs >= localTs || c.leitner.box !== remoteLeitner.box) {
+          c.leitner = structuredClone(remoteLeitner);
+          structureChanged = true;
+        }
+      } else if (opts.overwriteUnlistedBuiltIns) {
+        c.leitner = createInitialLeitner();
+        structureChanged = true;
+      }
+    }
+
+    // Merge user's private cards exclusively for active account
+    const prevPrivIds = new Set(this.cards.filter(isPrivateCard).map((c) => c.id));
+    const nextPrivCards: Card[] = (acct.privateCards ?? []).map((pc) => ({
+      ...structuredClone(pc),
+      origin: 'private',
+      leitner: acct.progress[pc.id] ? structuredClone(acct.progress[pc.id]) : structuredClone(pc.leitner),
+    }));
+    const nextPrivIds = new Set(nextPrivCards.map((c) => c.id));
+    if (prevPrivIds.size !== nextPrivIds.size || [...prevPrivIds].some((id) => !nextPrivIds.has(id))) {
+      structureChanged = true;
+    }
+
+    this.cards = [...baseCards, ...nextPrivCards];
+    return structureChanged;
+  }
+
+  private async handleAccountLoaded(
+    acct: UserAccountRecord,
+    source: 'create' | 'login' | 'url_login' | 'startup_refresh',
+    shouldRender = true,
+  ): Promise<void> {
+    this.account = acct;
+    this.syncState = 'live';
+    this.pendingDeltaSeconds = 0;
+    this.pendingReviewsDelta = { total: 0, mastered: 0, partial: 0, again: 0 };
+    this.pendingProgressPatch.clear();
+    this.pendingForceProgressIds.clear();
+    this.pendingReplacedProgress = null;
+    this.pendingPrivateCards.clear();
+    this.pendingRemovedPrivateIds.clear();
+    this.pendingDeletedBuiltInIds = false;
+    this.pendingPrefsSync = null;
+
+    if (source === 'login' || source === 'url_login') {
+      this.applyLivePreferencesFromAccount(acct.preferences);
+      this.applyAccountStateToMemory(acct, { overwriteUnlistedBuiltIns: true });
+      this.undoStack.clear();
+      const nonPrivate = this.cards.filter((c) => !isPrivateCard(c));
+      await saveManyCardsToDb(nonPrivate).catch(() => {});
+      this.rebuildQueue();
+    } else if (source === 'startup_refresh') {
+      this.applyLivePreferencesFromAccount(acct.preferences);
+      this.applyAccountStateToMemory(acct, { overwriteUnlistedBuiltIns: true });
+      this.rebuildQueue();
+    }
+
+    if (shouldRender) this.render();
+  }
+
+  private collectCurrentNonDefaultProgress(): Record<string, LeitnerState> {
+    const map: Record<string, LeitnerState> = {};
+    for (const c of this.cards) {
+      if (c.leitner.box !== 1 || c.leitner.totalReviews > 0 || c.leitner.lapses > 0 || isPrivateCard(c)) {
+        map[c.id] = structuredClone(c.leitner);
+      }
+    }
+    return map;
+  }
+
+  private logoutActiveAccount(): void {
+    clearStoredAccount();
+    this.account = null;
+    this.syncState = 'offline';
+    this.pendingDeltaSeconds = 0;
+    this.pendingProgressPatch.clear();
+    this.pendingPrivateCards.clear();
+    this.cards = this.cards.filter((c) => !isPrivateCard(c));
+    this.undoStack.clear();
+    this.rebuildQueue();
+    showToast('Signed out of account.');
+    this.render();
   }
 
   private async ensureDafstrukLoaded(): Promise<DafstrukDataset> {
@@ -339,6 +839,7 @@ class JamesAnatomyApp {
 
   private flipCard(): void {
     if (!this.getCurrentCard()) return;
+    this.lastActivityTs = Date.now();
     this.face = this.face === 'front' ? 'back' : 'front';
     this.mobilePeeking = false;
     this.render();
@@ -348,6 +849,7 @@ class JamesAnatomyApp {
     const now = Date.now();
     if (now - this.lastGradedTs < 150) return;
     this.lastGradedTs = now;
+    this.lastActivityTs = now;
 
     const card = this.getCurrentCard();
     if (!card || (!fromGesture && this.face !== 'back')) return;
@@ -364,7 +866,20 @@ class JamesAnatomyApp {
 
     card.leitner = gradeLeitner(card.leitner, box, now);
     card.updatedAt = now;
-    await saveCardToDb(card);
+    if (!isPrivateCard(card)) {
+      await saveCardToDb(card);
+    } else if (this.account) {
+      this.pendingPrivateCards.set(card.id, structuredClone(card));
+    }
+
+    if (this.account) {
+      this.pendingProgressPatch.set(card.id, structuredClone(card.leitner));
+      this.pendingReviewsDelta.total += 1;
+      if (box === 3) this.pendingReviewsDelta.mastered += 1;
+      else if (box === 2) this.pendingReviewsDelta.partial += 1;
+      else this.pendingReviewsDelta.again += 1;
+      this.scheduleAccountSync(300);
+    }
 
     this.sessionStats.reviewedIds.push(card.id);
     if (box === 1) {
@@ -398,6 +913,7 @@ class JamesAnatomyApp {
       return;
     }
     const now = Date.now();
+    this.lastActivityTs = now;
 
     this.undoStack.push({
       cardId: card.id,
@@ -411,7 +927,17 @@ class JamesAnatomyApp {
 
     card.leitner = manualMoveLeitner(card.leitner, box, now);
     card.updatedAt = now;
-    await saveCardToDb(card);
+    if (!isPrivateCard(card)) {
+      await saveCardToDb(card);
+    } else if (this.account) {
+      this.pendingPrivateCards.set(card.id, structuredClone(card));
+    }
+
+    if (this.account) {
+      this.pendingProgressPatch.set(card.id, structuredClone(card.leitner));
+      this.pendingForceProgressIds.add(card.id);
+      this.scheduleAccountSync(250);
+    }
 
     const stillInQueue = this.syncQueueAfterCardUpdate(card, true);
     showToast(stillInQueue ? `Moved to ${BOX_NAMES[box]}.` : `Moved to ${BOX_NAMES[box]} (removed from filter).`);
@@ -425,7 +951,16 @@ class JamesAnatomyApp {
     const card = this.cards.find((c) => c.id === snap.cardId);
     if (card) {
       card.leitner = structuredClone(snap.previousLeitner);
-      await saveCardToDb(card);
+      if (!isPrivateCard(card)) {
+        await saveCardToDb(card);
+      } else if (this.account) {
+        this.pendingPrivateCards.set(card.id, structuredClone(card));
+      }
+      if (this.account) {
+        this.pendingProgressPatch.set(card.id, structuredClone(card.leitner));
+        this.pendingForceProgressIds.add(card.id);
+        this.scheduleAccountSync(250);
+      }
     }
 
     this.sessionStats = structuredClone(snap.previousSessionStats);
@@ -441,11 +976,51 @@ class JamesAnatomyApp {
   }
 
   private openOverlay(opener: (onClose: () => void) => () => void): void {
+    closeCatalogSearchPopover();
     this.closeOverlayFn?.();
     const close = opener(() => {
       this.closeOverlayFn = null;
     });
     this.closeOverlayFn = close;
+  }
+
+  private requestPasscodeAsync(purpose: string): Promise<string | null> {
+    const cached = getSessionPasscode();
+    if (cached) return Promise.resolve(cached);
+
+    return new Promise((resolve) => {
+      let resolved = false;
+      openPasscodeModal(
+        async (code) => {
+          const ok = await verifyRepoPasscode(code);
+          if (ok) {
+            setSessionPasscode(code);
+            await this.maybeElevateCurrentAccountWithPasscode(code);
+          }
+          return ok;
+        },
+        (code) => {
+          resolved = true;
+          resolve(code);
+        },
+        () => {
+          if (!resolved) resolve(null);
+        },
+        purpose,
+      );
+    });
+  }
+
+  private async maybeElevateCurrentAccountWithPasscode(passcode: string): Promise<void> {
+    if (!this.account || this.account.role === 'admin') return;
+    try {
+      const elevated = await elevateAccountApi(this.account.credentialCode, passcode);
+      this.account = elevated;
+      showToast('Account elevated to Admin! Admin Dashboard unlocked.');
+      this.render();
+    } catch {
+      // ignore background elevation failure
+    }
   }
 
   private withPasscode(purpose: string, onAuthorized: (passcode: string) => void): void {
@@ -458,7 +1033,10 @@ class JamesAnatomyApp {
       openPasscodeModal(
         async (code) => {
           const ok = await verifyRepoPasscode(code);
-          if (ok) setSessionPasscode(code);
+          if (ok) {
+            setSessionPasscode(code);
+            await this.maybeElevateCurrentAccountWithPasscode(code);
+          }
           return ok;
         },
         (code) => onAuthorized(code),
@@ -468,13 +1046,52 @@ class JamesAnatomyApp {
     );
   }
 
+  private async encodePrivateCardBlobs(
+    card: Card,
+    pendingBlobs: Map<string, Blob>,
+  ): Promise<Card> {
+    if (pendingBlobs.size === 0 || card.front.images.length === 0) {
+      return card;
+    }
+    const nextImages = await Promise.all(
+      card.front.images.map(async (im) => {
+        const blob = pendingBlobs.get(im.assetId);
+        if (!blob) return im;
+        const dataUrl = await blobToDataUrl(blob);
+        return {
+          ...im,
+          storageType: 'static_path' as const,
+          staticPath: dataUrl,
+        };
+      }),
+    );
+    return {
+      ...card,
+      front: {
+        ...card.front,
+        images: nextImages,
+      },
+    };
+  }
+
   private openAddOrEditModal(
     card?: Card,
     defaultTopo?: string,
     defaultBlok?: UnsoedBlokId,
     prefill?: CardModalOptions['prefill'],
   ): void {
-    const launchEditor = (passcode?: string) => {
+    const launchEditor = (presetPasscode?: string) => {
+      const isLoggedIn = this.account !== null;
+      const isAdmin = this.account?.role === 'admin';
+      const defaultSaveTarget: 'private' | 'repo' =
+        card?.origin === 'private'
+          ? 'private'
+          : card?.origin === 'custom'
+            ? 'repo'
+            : isLoggedIn && !isAdmin
+              ? 'private'
+              : 'repo';
+
       this.openOverlay((onClose) =>
         openCardEditorModal({
           mode: card ? 'edit' : 'create',
@@ -483,39 +1100,72 @@ class JamesAnatomyApp {
           defaultTopographyId: defaultTopo,
           defaultBlokId: defaultBlok,
           prefill,
-          onSave: async (saved, pendingBlobs) => {
+          isLoggedIn,
+          isAdmin,
+          defaultSaveTarget,
+          onSave: async (saved, pendingBlobs, saveTarget) => {
             let finalCard = saved;
-            const needsRepoWrite = !card || isRepoStoredCustomCard(saved);
-            if (needsRepoWrite) {
-              const code = passcode || getSessionPasscode();
-              if (!code) {
-                throw new Error('Passcode required to write card to repo storage.');
-              }
-              finalCard = await saveCardToRepoStorage(saved, pendingBlobs, code);
-            }
+            const isBuiltinEdit = card?.origin === 'builtin';
 
-            const idx = this.cards.findIndex((c) => c.id === finalCard.id);
-            if (idx >= 0) {
-              this.cards[idx] = finalCard;
+            if (!isBuiltinEdit && saveTarget === 'private') {
+              if (!this.account) {
+                throw new Error('Sign in to an account to save private cards.');
+              }
+              finalCard = {
+                ...(await this.encodePrivateCardBlobs(saved, pendingBlobs)),
+                origin: 'private',
+              };
+              const idx = this.cards.findIndex((c) => c.id === finalCard.id);
+              if (idx >= 0) this.cards[idx] = finalCard;
+              else this.cards.push(finalCard);
+
+              this.pendingPrivateCards.set(finalCard.id, structuredClone(finalCard));
+              this.pendingProgressPatch.set(finalCard.id, structuredClone(finalCard.leitner));
+              await this.flushAccountSync();
+            } else if (!isBuiltinEdit) {
+              const code =
+                presetPasscode ||
+                getSessionPasscode() ||
+                (await this.requestPasscodeAsync('publish cards to the shared storage repo'));
+              if (!code) {
+                throw new Error('Passcode cancelled.');
+              }
+              finalCard = await saveCardToRepoStorage(
+                { ...saved, origin: 'custom' },
+                pendingBlobs,
+                code,
+              );
+              const idx = this.cards.findIndex((c) => c.id === finalCard.id);
+              if (idx >= 0) this.cards[idx] = finalCard;
+              else this.cards.push(finalCard);
             } else {
-              this.cards.push(finalCard);
-            }
-            if (!needsRepoWrite) {
+              // Modified builtin card
+              const idx = this.cards.findIndex((c) => c.id === finalCard.id);
+              if (idx >= 0) this.cards[idx] = finalCard;
+              else this.cards.push(finalCard);
               await saveCardToDb(finalCard);
             }
 
             if (this.view === 'study') {
               const stayed = this.syncQueueAfterCardUpdate(finalCard, true);
               showToast(
-                card
-                  ? stayed
-                    ? `Updated ${finalCard.id}.`
-                    : `Updated ${finalCard.id} (moved out of filter).`
-                  : `Saved ${finalCard.id} to repo storage.`,
+                saveTarget === 'private'
+                  ? `Saved ${finalCard.id} to private account.`
+                  : card
+                    ? stayed
+                      ? `Updated ${finalCard.id}.`
+                      : `Updated ${finalCard.id} (moved out of filter).`
+                    : `Saved ${finalCard.id} to repo storage.`,
               );
             } else {
               this.rebuildQueue();
-              showToast(card ? `Updated ${finalCard.id}.` : `Saved ${finalCard.id} to repo storage.`);
+              showToast(
+                saveTarget === 'private'
+                  ? `Saved ${finalCard.id} to private account.`
+                  : card
+                    ? `Updated ${finalCard.id}.`
+                    : `Saved ${finalCard.id} to repo storage.`,
+              );
             }
             this.render();
           },
@@ -524,9 +1174,13 @@ class JamesAnatomyApp {
       );
     };
 
-    if (!card || isRepoStoredCustomCard(card)) {
+    // Require passcode immediately only when unauthenticated guest creates/edits a repo card
+    const needsEarlyPasscode =
+      (!card && !this.account) || (card !== undefined && isRepoStoredCustomCard(card));
+
+    if (needsEarlyPasscode) {
       this.withPasscode(
-        card ? 'update this repo card' : 'add new cards to repo storage',
+        card ? 'update this shared repo card' : 'add new cards to shared repo storage',
         (code) => launchEditor(code),
       );
       return;
@@ -546,11 +1200,15 @@ class JamesAnatomyApp {
             const topoTitle =
               this.taxonomy.topography.find((t) => t.id === patch.topographyNodeId)?.title ??
               patch.topographyNodeId;
-            const preservedOriginTag = isRepoStoredCustomCard(card) ? ['origin::custom'] : [];
+            const originTag = isRepoStoredCustomCard(card)
+              ? ['origin::custom']
+              : isPrivateCard(card)
+                ? ['origin::private']
+                : [];
             const nextTags = [
               `topografi::${slugify(topoTitle)}`,
               ...patch.unsoedBlokIds.map((b) => `blok::${b.replace('blok_', '').replace('_', '.')}`),
-              ...preservedOriginTag,
+              ...originTag,
             ];
 
             let updated: Card = {
@@ -565,13 +1223,19 @@ class JamesAnatomyApp {
 
             if (isRepoStoredCustomCard(updated)) {
               const code = passcode || getSessionPasscode();
-              if (!code) throw new Error('Passcode required to update repo card.');
+              if (!code) throw new Error('Passcode required to update shared repo card.');
               updated = await saveCardToRepoStorage(updated, new Map(), code);
             }
 
             const idx = this.cards.findIndex((c) => c.id === updated.id);
             if (idx >= 0) this.cards[idx] = updated;
-            if (!isRepoStoredCustomCard(updated)) {
+
+            if (isPrivateCard(updated)) {
+              if (this.account) {
+                this.pendingPrivateCards.set(updated.id, structuredClone(updated));
+                await this.flushAccountSync();
+              }
+            } else if (!isRepoStoredCustomCard(updated)) {
               await saveCardToDb(updated);
             }
 
@@ -597,7 +1261,7 @@ class JamesAnatomyApp {
     };
 
     if (isRepoStoredCustomCard(card)) {
-      this.withPasscode('move this repo card to another deck', (code) => launchMove(code));
+      this.withPasscode('move this shared repo card to another deck', (code) => launchMove(code));
       return;
     }
 
@@ -614,15 +1278,22 @@ class JamesAnatomyApp {
               const code = passcode || getSessionPasscode();
               if (!code) throw new Error('Passcode required to delete repo card.');
               await deleteCardFromRepoStorage(card.id, code);
-            }
-
-            await deleteCardFromDb(card.id);
-            for (const img of card.front.images) {
-              if (img.storageType === 'blob') {
-                revokeCachedUrl(img.assetId);
-                await deleteImageBlob(img.assetId).catch(() => {});
+            } else if (isPrivateCard(card)) {
+              if (this.account) {
+                this.pendingPrivateCards.delete(card.id);
+                this.pendingRemovedPrivateIds.add(card.id);
+                await this.flushAccountSync();
+              }
+            } else {
+              await deleteCardFromDb(card.id);
+              for (const img of card.front.images) {
+                if (img.storageType === 'blob') {
+                  revokeCachedUrl(img.assetId);
+                  await deleteImageBlob(img.assetId).catch(() => {});
+                }
               }
             }
+
             this.cards = this.cards.filter((c) => c.id !== card.id);
             this.undoStack.removeCardSnapshots(card.id);
             this.queue = this.queue.filter((id) => id !== card.id);
@@ -632,8 +1303,10 @@ class JamesAnatomyApp {
             this.resetCardViewState();
             showToast(
               isRepoStoredCustomCard(card)
-                ? `Deleted ${card.id} from repo & deck.`
-                : `Deleted ${card.id}.`,
+                ? `Deleted ${card.id} from shared repo.`
+                : isPrivateCard(card)
+                  ? `Deleted private card ${card.id}.`
+                  : `Deleted ${card.id}.`,
             );
             this.render();
           },
@@ -643,7 +1316,7 @@ class JamesAnatomyApp {
     };
 
     if (isRepoStoredCustomCard(card)) {
-      this.withPasscode('delete this card from repo storage', (code) => launchDelete(code));
+      this.withPasscode('delete this card from shared repo storage', (code) => launchDelete(code));
       return;
     }
 
@@ -670,10 +1343,24 @@ class JamesAnatomyApp {
             if (targetIds.has(c.id)) {
               c.leitner = createInitialLeitner();
               c.updatedAt = Date.now();
-              modified.push(c);
+              if (!isPrivateCard(c)) modified.push(c);
+              if (this.account && scope === 'filtered') {
+                this.pendingProgressPatch.set(c.id, structuredClone(c.leitner));
+                this.pendingForceProgressIds.add(c.id);
+              }
             }
           }
-          await saveManyCardsToDb(modified);
+          if (modified.length > 0) await saveManyCardsToDb(modified);
+
+          if (this.account) {
+            if (scope === 'all') {
+              this.pendingReplacedProgress = {};
+              this.pendingProgressPatch.clear();
+              this.pendingForceProgressIds.clear();
+            }
+            await this.flushAccountSync();
+          }
+
           this.undoStack.clear();
           this.sessionStats = {
             belum: 0,
@@ -683,7 +1370,7 @@ class JamesAnatomyApp {
             failedCardIds: [],
           };
           this.rebuildQueue();
-          showToast(`Reset ${modified.length} cards to Box 1. Backup saved.`);
+          showToast(`Reset ${targetIds.size} cards to Box 1. Backup saved.`);
           this.render();
         },
         onClose,
@@ -708,13 +1395,117 @@ class JamesAnatomyApp {
             await savePreResetBackup(this.cards);
           }
           this.cards = nextCards;
-          if (changedCards.length > 0) {
-            await saveManyCardsToDb(changedCards);
+          const nonPrivateChanged = changedCards.filter((c) => !isPrivateCard(c));
+          if (nonPrivateChanged.length > 0) {
+            await saveManyCardsToDb(nonPrivateChanged);
+          }
+          if (this.account) {
+            if (mode === 'overwrite') {
+              this.pendingReplacedProgress = this.collectCurrentNonDefaultProgress();
+            } else {
+              for (const ch of changedCards) {
+                this.pendingProgressPatch.set(ch.id, structuredClone(ch.leitner));
+                this.pendingForceProgressIds.add(ch.id);
+              }
+            }
+            await this.flushAccountSync();
           }
           this.undoStack.clear();
           this.rebuildQueue();
           this.render();
         },
+        onClose,
+      }),
+    );
+  }
+
+  private openAccountDialog(): void {
+    this.openOverlay((onClose) =>
+      openAccountModal({
+        account: this.account,
+        syncState: this.syncState,
+        onCreateAccount: async (username, adminPasscode) => {
+          const acct = await createAccountApi(username, {
+            ...(adminPasscode ? { adminPasscode } : {}),
+            preferences: this.preferences,
+            progress: this.collectCurrentNonDefaultProgress(),
+            ...(adminPasscode ? {} : {}),
+          });
+          if (adminPasscode && acct.role === 'admin') {
+            setSessionPasscode(adminPasscode);
+          }
+          await this.handleAccountLoaded(acct, 'create');
+          showToast(`Account created (${acct.role === 'admin' ? 'Admin' : 'Student'})!`);
+          return acct;
+        },
+        onLoginWithCode: async (code) => {
+          const acct = await loginAccountApi(code);
+          await this.handleAccountLoaded(acct, 'login');
+          showToast(`Signed in as ${acct.username}`);
+          return acct;
+        },
+        onUpdateUsername: async (username) => {
+          if (!this.account) return;
+          const updated = await syncAccountApi({
+            credentialCode: this.account.credentialCode,
+            username,
+          });
+          this.account = updated;
+          showToast(`Username updated to ${updated.username}.`);
+          this.render();
+        },
+        onElevateAdmin: async (passcode) => {
+          if (!this.account) throw new Error('Sign in first.');
+          const elevated = await elevateAccountApi(this.account.credentialCode, passcode);
+          setSessionPasscode(passcode);
+          this.account = elevated;
+          showToast('Unlocked Admin privileges!');
+          this.render();
+          return elevated;
+        },
+        onLogout: () => {
+          this.logoutActiveAccount();
+        },
+        onOpenQrProgressBackup: () => {
+          void this.openQrSyncDialog();
+        },
+        onClose,
+      }),
+    );
+  }
+
+  private openPreferencesDialog(): void {
+    this.openOverlay((onClose) =>
+      openPreferencesModal({
+        preferences: this.preferences,
+        onChange: (next) => {
+          this.preferences = next;
+          saveLocalPreferences(next);
+          applyPreferencesToDom(next);
+          if (this.account) {
+            this.pendingPrefsSync = next;
+            this.scheduleAccountSync(350);
+          }
+          this.render();
+        },
+        onClose,
+      }),
+    );
+  }
+
+  private openAdminDialog(): void {
+    if (!this.account || this.account.role !== 'admin') {
+      showToast('Admin credential required.');
+      return;
+    }
+    const adminCred = this.account.credentialCode;
+    const currentUid = this.account.uid;
+    const pass = getSessionPasscode() ?? undefined;
+
+    this.openOverlay((onClose) =>
+      openAdminDashboardModal({
+        loadUsers: () => fetchAdminUsersApi(adminCred, pass),
+        currentUid,
         onClose,
       }),
     );
@@ -949,11 +1740,23 @@ class JamesAnatomyApp {
 
     this.root.className = this.view === 'study' ? 'study-shell' : '';
 
+    const todaySec = this.account
+      ? (this.account.dailyActivity[getLocalDateKey()]?.studySeconds ?? 0) + this.pendingDeltaSeconds
+      : 0;
+
     renderTopDashboard(this.topbarEl, {
       view: this.view,
       boxCounts,
       filter: this.filter,
       sessionStats: this.sessionStats,
+      account: this.account
+        ? {
+            username: this.account.username,
+            role: this.account.role,
+            liveStatus: this.syncState,
+            todaySeconds: todaySec,
+          }
+        : null,
       onGoCatalog: () => {
         this.view = 'catalog';
         this.render();
@@ -973,10 +1776,13 @@ class JamesAnatomyApp {
       onOpenAddCard: () => this.openAddOrEditModal(),
       onOpenExport: () => void this.openExportModalDialog(),
       onOpenReset: () => this.openResetProgressModal(),
+      onOpenAccount: () => this.openAccountDialog(),
+      onOpenPrefs: () => this.openPreferencesDialog(),
+      onOpenAdmin: () => this.openAdminDialog(),
     });
 
     if (this.view === 'catalog') {
-      renderBookShelfCatalog(this.mainEl, {
+      const buildCatalogProps = (): BookShelfProps => ({
         cards: this.cards,
         taxonomy: this.taxonomy,
         filter: this.filter,
@@ -1028,27 +1834,43 @@ class JamesAnatomyApp {
           this.render();
         },
         onFilterChange: (patch) => {
+          const isSearchOnly =
+            patch.searchQuery !== undefined && Object.keys(patch).length === 1;
           this.filter = { ...this.filter, ...patch };
+          if (isSearchOnly) {
+            const matching = filterCards(this.cards, this.filter);
+            matching.sort((a, b) => a.leitner.box - b.leitner.box);
+            this.queue = matching.map((c) => c.id);
+            this.queueIndex = 0;
+            updateCatalogSearchInPlace(this.mainEl, buildCatalogProps());
+            return;
+          }
           this.rebuildQueue();
           this.render();
-          if (patch.searchQuery !== undefined) {
-            const inp = this.mainEl.querySelector<HTMLInputElement>('#catalog-search');
-            if (inp) {
-              inp.focus();
-              inp.setSelectionRange(patch.searchQuery.length, patch.searchQuery.length);
-            }
+        },
+        onQuickJumpCard: (cardId, clearBookScope) => {
+          if (clearBookScope) {
+            this.filter.selectedTopographyIds = [];
+            this.filter.selectedBlokIds = [];
           }
+          this.view = 'study';
+          this.rebuildQueue(cardId);
+          this.render();
         },
         onStartStudy: () => {
+          closeCatalogSearchPopover();
           this.view = 'study';
           this.rebuildQueue();
           this.render();
         },
       });
+      renderBookShelfCatalog(this.mainEl, buildCatalogProps());
     } else {
+      closeCatalogSearchPopover();
       renderStudyStage(this.mainEl, {
         card: this.getCurrentCard(),
         face: this.face,
+        flipMode: this.preferences.flipMode,
         queueIndex: this.queueIndex,
         queueLength: this.queue.length,
         canUndo: !this.undoStack.isEmpty(),

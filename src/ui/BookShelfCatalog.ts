@@ -5,8 +5,31 @@ import type {
   TaxonomyData,
 } from '../types';
 import { escapeHtml } from '../core/dom';
-import { filterCards } from '../core/filter';
-import { UI_ICONS } from './icons';
+import {
+  filterCards,
+  findMatchedLabelHint,
+  normalizeSearchText,
+  rankCardSearchMatches,
+} from '../core/filter';
+import { createCustomSelect } from './CustomSelect';
+import { TOPIC_ICONS, UI_ICONS } from './icons';
+
+const TOPIC_ACCENT: Record<string, string> = {
+  sec_01: '#9E1B32',
+  sec_02: '#8B4F24',
+  sec_03: '#B40023',
+  sec_04: '#A66218',
+  sec_05: '#752348',
+  sec_06: '#285866',
+  sec_07: '#355E44',
+  blok_1_2: '#8B4F24',
+  blok_1_3: '#6C2B57',
+  blok_1_4: '#9E1B32',
+  blok_2_1: '#B40023',
+  blok_2_2: '#A66218',
+  blok_2_3: '#802C4D',
+  blok_3_1: '#2C4A68',
+};
 
 export interface BookShelfProps {
   cards: Card[];
@@ -18,12 +41,216 @@ export interface BookShelfProps {
   onSelectBook: (id: string, multi: boolean) => void;
   onSelectAllBooks: () => void;
   onFilterChange: (patch: Partial<FilterState>) => void;
+  onQuickJumpCard?: (cardId: string, clearBookScope: boolean) => void;
   onStartStudy: () => void;
 }
 
 const SPINE_THEMES = ['theme-crimson', 'theme-cream', 'theme-ink', 'theme-muted'] as const;
 
+const COVERAGE_LABELS: Record<FilterState['coverageFilter'], string> = {
+  all: 'All Sources',
+  both: 'Netter + Dafstruk',
+  netter_only: 'Netter Only',
+  has_dafstruk: 'Has Dafstruk',
+};
+
+let coverageSelectHandle: ReturnType<typeof createCustomSelect> | null = null;
+let searchPopoverEl: HTMLElement | null = null;
+let detachPopoverListeners: (() => void) | null = null;
+
+export function closeCatalogSearchPopover(): void {
+  detachPopoverListeners?.();
+  detachPopoverListeners = null;
+  if (searchPopoverEl) {
+    searchPopoverEl.remove();
+    searchPopoverEl = null;
+  }
+}
+
+function positionSearchPopover(anchor: HTMLElement, pop: HTMLElement): void {
+  const rect = anchor.getBoundingClientRect();
+  const vw = window.innerWidth;
+  const width = Math.min(Math.max(rect.width, 320), vw - 16);
+  let left = rect.left;
+  if (left + width > vw - 8) left = Math.max(8, vw - 8 - width);
+  if (left < 8) left = 8;
+  pop.style.left = `${Math.round(left)}px`;
+  pop.style.top = `${Math.round(rect.bottom + 6)}px`;
+  pop.style.width = `${Math.round(width)}px`;
+}
+
+function syncSearchPopoverAndHighlights(
+  container: HTMLElement,
+  props: BookShelfProps,
+  openPopover: boolean,
+): void {
+  const { cards, taxonomy, filter } = props;
+  const activeCards = cards.filter((c) => c.deletedAt === null);
+  const matchingCards = filterCards(activeCards, filter);
+  const query = filter.searchQuery;
+  const normQ = normalizeSearchText(query);
+
+  // Update summary count & Start Study button cleanly in-place
+  const countEl = container.querySelector<HTMLElement>('.summary-count');
+  if (countEl) {
+    countEl.textContent = `${matchingCards.length} cards`;
+  }
+  const startBtn = container.querySelector<HTMLButtonElement>('#btn-start-study');
+  if (startBtn) {
+    startBtn.disabled = matchingCards.length === 0;
+  }
+
+  // Update clear button visibility
+  const clearBtn = container.querySelector<HTMLButtonElement>('#catalog-search-clear');
+  if (clearBtn) {
+    clearBtn.classList.toggle('hidden', query.length === 0);
+  }
+
+  // Highlight matching book spines / cards cleanly without rebuilding DOM
+  const bookEls = container.querySelectorAll<HTMLElement>('[data-book-id]');
+  if (!normQ) {
+    bookEls.forEach((el) => {
+      el.classList.remove('search-dim', 'search-hit');
+    });
+    closeCatalogSearchPopover();
+    return;
+  }
+
+  const globalMatches = filterCards(activeCards, {
+    ...filter,
+    selectedTopographyIds: [],
+    selectedBlokIds: [],
+  });
+  const matchingTopoIds = new Set(globalMatches.map((c) => c.topographyNodeId));
+  const matchingBlokIds = new Set<string>();
+  for (const c of globalMatches) {
+    for (const b of c.unsoedBlokIds) matchingBlokIds.add(b);
+  }
+
+  bookEls.forEach((el) => {
+    const bid = el.dataset.bookId!;
+    const hit = filter.axis === 'topography' ? matchingTopoIds.has(bid) : matchingBlokIds.has(bid);
+    el.classList.toggle('search-hit', hit);
+    el.classList.toggle('search-dim', !hit);
+  });
+
+  if (!openPopover) return;
+
+  const anchorWrap = container.querySelector<HTMLElement>('.search-pill-wrap');
+  if (!anchorWrap) return;
+
+  const scopeFilteredOut = matchingCards.length === 0 && globalMatches.length > 0;
+  const poolToShow = scopeFilteredOut ? globalMatches : matchingCards;
+  const ranked = rankCardSearchMatches(poolToShow, query, 10);
+
+  if (!searchPopoverEl) {
+    searchPopoverEl = document.createElement('div');
+    searchPopoverEl.id = 'catalog-search-popover';
+    searchPopoverEl.className = 'catalog-search-popover';
+    document.body.appendChild(searchPopoverEl);
+
+    const onOutside = (e: PointerEvent) => {
+      const t = e.target as Node | null;
+      if (t && (searchPopoverEl?.contains(t) || anchorWrap.contains(t))) return;
+      closeCatalogSearchPopover();
+    };
+    const onKey = (e: KeyboardEvent) => {
+      if (e.key === 'Escape') closeCatalogSearchPopover();
+    };
+    const onResize = () => {
+      if (searchPopoverEl && anchorWrap.isConnected) {
+        positionSearchPopover(anchorWrap, searchPopoverEl);
+      } else {
+        closeCatalogSearchPopover();
+      }
+    };
+
+    document.addEventListener('pointerdown', onOutside);
+    window.addEventListener('keydown', onKey);
+    window.addEventListener('resize', onResize, { passive: true });
+    detachPopoverListeners = () => {
+      document.removeEventListener('pointerdown', onOutside);
+      window.removeEventListener('keydown', onKey);
+      window.removeEventListener('resize', onResize);
+    };
+  }
+
+  positionSearchPopover(anchorWrap, searchPopoverEl);
+
+  const headTitle = scopeFilteredOut
+    ? `${globalMatches.length} matches in other books`
+    : `${poolToShow.length} match${poolToShow.length === 1 ? '' : 'es'}`;
+
+  searchPopoverEl.innerHTML = `
+    <div class="catalog-search-head">
+      <span>${escapeHtml(headTitle)}</span>
+      ${
+        scopeFilteredOut && props.onQuickJumpCard
+          ? `<button type="button" class="btn" id="cs-study-global" style="height:24px;padding:0 10px;font-size:11px;">Study All</button>`
+          : ''
+      }
+    </div>
+    <div class="catalog-search-list">
+      ${
+        ranked.length === 0
+          ? `<div style="padding:14px 10px;font-size:12.5px;color:var(--ink-muted);text-align:center;">No cards match "${escapeHtml(query.trim())}".</div>`
+          : ranked
+              .map((c) => {
+                const sec = taxonomy.topography.find((t) => t.id === c.topographyNodeId)?.code ?? c.topographyNodeId;
+                const lblHint = findMatchedLabelHint(c, query);
+                const subLine = lblHint
+                  ? `Match: ${lblHint} · ${c.back.titleSourceEn}`
+                  : `${c.back.titleSourceEn}${c.netterCode ? ` · ${c.netterCode}` : ''}`;
+                return `
+                  <button type="button" class="catalog-search-hit" data-quick-card="${escapeHtml(c.id)}">
+                    <div style="min-width:0;flex:1;">
+                      <div style="font-size:13px;font-weight:700;color:var(--ink);white-space:nowrap;overflow:hidden;text-overflow:ellipsis;">
+                        ${escapeHtml(c.back.titleTa2Converted)}
+                      </div>
+                      <div style="font-size:11px;color:var(--ink-muted);white-space:nowrap;overflow:hidden;text-overflow:ellipsis;">
+                        ${escapeHtml(subLine)}
+                      </div>
+                    </div>
+                    <span class="badge badge-muted" style="gap:4px;flex-shrink:0;">
+                      <span class="dot dot-${c.leitner.box}"></span>${escapeHtml(sec)}
+                    </span>
+                  </button>
+                `;
+              })
+              .join('')
+      }
+    </div>
+  `;
+
+  searchPopoverEl.querySelectorAll<HTMLButtonElement>('[data-quick-card]').forEach((btn) => {
+    btn.addEventListener('click', () => {
+      const cid = btn.dataset.quickCard!;
+      closeCatalogSearchPopover();
+      if (props.onQuickJumpCard) {
+        props.onQuickJumpCard(cid, scopeFilteredOut);
+      } else {
+        props.onStartStudy();
+      }
+    });
+  });
+
+  searchPopoverEl.querySelector('#cs-study-global')?.addEventListener('click', () => {
+    closeCatalogSearchPopover();
+    if (ranked[0] && props.onQuickJumpCard) {
+      props.onQuickJumpCard(ranked[0].id, true);
+    }
+  });
+}
+
+export function updateCatalogSearchInPlace(container: HTMLElement, props: BookShelfProps): void {
+  syncSearchPopoverAndHighlights(container, props, props.filter.searchQuery.trim().length > 0);
+}
+
 export function renderBookShelfCatalog(container: HTMLElement, props: BookShelfProps): void {
+  coverageSelectHandle?.destroy();
+  coverageSelectHandle = null;
+
+  const isFreshMount = !container.querySelector('.catalog-shell');
   const { cards, taxonomy, filter } = props;
   const activeCards = cards.filter((c) => c.deletedAt === null);
   const matchingCards = filterCards(activeCards, filter);
@@ -76,7 +303,7 @@ export function renderBookShelfCatalog(container: HTMLElement, props: BookShelfP
     activeChips.push({ label: 'Not Mastered', key: 'rm-belum-hafal' });
   }
   if (filter.coverageFilter !== 'all') {
-    activeChips.push({ label: `Source: ${filter.coverageFilter}`, key: 'rm-cov' });
+    activeChips.push({ label: `Source: ${COVERAGE_LABELS[filter.coverageFilter]}`, key: 'rm-cov' });
   }
 
   const renderBookHtml = (b: (typeof books)[number]) => {
@@ -87,18 +314,41 @@ export function renderBookShelfCatalog(container: HTMLElement, props: BookShelfP
     const p1 = total ? (c1 / total) * 100 : 0;
     const p2 = total ? (c2 / total) * 100 : 0;
     const p3 = total ? (c3 / total) * 100 : 0;
+    const accent = TOPIC_ACCENT[b.id] ?? '#B40023';
+    const iconSvg = TOPIC_ICONS[b.id] ?? UI_ICONS.book;
 
     if (props.compactMode) {
       return `
-        <div class="compact-book-card ${b.selected ? 'selected' : ''}" data-book-id="${escapeHtml(b.id)}" role="button" tabindex="0">
-          <div style="display:flex;justify-content:space-between;align-items:center;gap:8px;">
-            <strong class="badge badge-crimson">${escapeHtml(b.code)}</strong>
-            <span class="tabular" style="font-size:12px;font-weight:700;">${c3}/${total} Mastered</span>
+        <div
+          class="compact-book-card ${b.selected ? 'selected' : ''}"
+          style="--tile-accent:${accent};"
+          data-book-id="${escapeHtml(b.id)}"
+          role="button"
+          tabindex="0"
+          title="${escapeHtml(b.code)} — ${escapeHtml(b.title)} (${total} cards)"
+        >
+          <div class="tile-top-row">
+            <span class="tile-code">${escapeHtml(b.code)}</span>
+            <input
+              type="checkbox"
+              class="tile-check"
+              data-spine-check="${escapeHtml(b.id)}"
+              ${b.selected ? 'checked' : ''}
+              aria-label="Select ${escapeHtml(b.title)}"
+            />
           </div>
-          <div style="font-weight:700;font-size:15px;">${escapeHtml(b.title)}</div>
-          <div style="font-size:11px;color:var(--ink-muted);">${escapeHtml(b.subtitle)}</div>
-          ${b.dafCount > 0 ? `<div style="font-size:11px;font-weight:700;color:var(--crimson);">Dafstruk: ${b.dafCount} items</div>` : ''}
-          <div class="spine-microbar">
+
+          <div class="tile-icon-mark" aria-hidden="true">${iconSvg}</div>
+
+          <div class="tile-bottom">
+            <div class="tile-title">${escapeHtml(b.title)}</div>
+            <div class="tile-stats tabular">
+              <span>${c3}/${total}</span>
+              ${b.dafCount > 0 ? `<span class="tile-daf-tag">Daf ${b.dafCount}</span>` : ''}
+            </div>
+          </div>
+
+          <div class="tile-progress-edge">
             <span class="microbar-seg-1" style="width:${p1}%"></span>
             <span class="microbar-seg-2" style="width:${p2}%"></span>
             <span class="microbar-seg-3" style="width:${p3}%"></span>
@@ -107,13 +357,13 @@ export function renderBookShelfCatalog(container: HTMLElement, props: BookShelfP
       `;
     }
 
-    const w = Math.min(88, Math.max(60, 56 + Math.round(total / 7)));
-    const h = Math.min(350, Math.max(275, 270 + Math.round(total / 3)));
+    const w = Math.min(82, Math.max(58, 54 + Math.round(total / 8)));
+    const h = Math.min(294, Math.max(222, 216 + Math.round(total / 3)));
 
     return `
       <div
         class="book-spine ${b.theme} ${b.selected ? 'selected' : ''}"
-        style="--spine-w:${w}px;--spine-h:${h}px;"
+        style="--spine-w:${w}px;--spine-h:${h}px;--tile-accent:${accent};"
         data-book-id="${escapeHtml(b.id)}"
         role="button"
         tabindex="0"
@@ -142,7 +392,7 @@ export function renderBookShelfCatalog(container: HTMLElement, props: BookShelfP
   };
 
   container.innerHTML = `
-    <main class="catalog-shell">
+    <main class="catalog-shell${isFreshMount ? ' ja-view-enter' : ''}">
       <section class="catalog-header">
         <div class="catalog-title-wrap">
           <h1>JAMES'S ANATOMY FLASH CARD</h1>
@@ -165,15 +415,19 @@ export function renderBookShelfCatalog(container: HTMLElement, props: BookShelfP
               id="catalog-search"
               placeholder="Search TA2, Netter, Dafstruk..."
               value="${escapeHtml(filter.searchQuery)}"
+              autocomplete="off"
+              spellcheck="false"
             />
+            <button
+              type="button"
+              id="catalog-search-clear"
+              class="search-clear-btn ${filter.searchQuery ? '' : 'hidden'}"
+              aria-label="Clear search"
+              title="Clear search"
+            >${UI_ICONS.x}</button>
           </div>
 
-          <select id="coverage-filter" title="Filter Source Coverage">
-            <option value="all" ${filter.coverageFilter === 'all' ? 'selected' : ''}>All Sources</option>
-            <option value="both" ${filter.coverageFilter === 'both' ? 'selected' : ''}>Netter + Dafstruk</option>
-            <option value="netter_only" ${filter.coverageFilter === 'netter_only' ? 'selected' : ''}>Netter Only</option>
-            <option value="has_dafstruk" ${filter.coverageFilter === 'has_dafstruk' ? 'selected' : ''}>Has Dafstruk</option>
-          </select>
+          <div id="coverage-filter-slot" class="coverage-filter-slot"></div>
 
           <button type="button" class="icon-btn" id="btn-all-cards" title="All Cards" aria-label="All Cards">
             ${UI_ICONS.layers}
@@ -223,23 +477,84 @@ export function renderBookShelfCatalog(container: HTMLElement, props: BookShelfP
     </main>
   `;
 
-  container.querySelector('#axis-topography')?.addEventListener('click', () => props.onChangeAxis('topography'));
-  container.querySelector('#axis-blok')?.addEventListener('click', () => props.onChangeAxis('blok'));
-  container.querySelector('#btn-all-cards')?.addEventListener('click', props.onSelectAllBooks);
-  container.querySelector('#btn-toggle-compact')?.addEventListener('click', props.onToggleCompactMode);
+  const covSlot = container.querySelector<HTMLElement>('#coverage-filter-slot');
+  if (covSlot) {
+    coverageSelectHandle = createCustomSelect({
+      id: 'coverage-filter',
+      value: filter.coverageFilter,
+      ariaLabel: 'Filter Source Coverage',
+      compact: true,
+      className: 'coverage-custom-select',
+      options: [
+        { value: 'all', label: COVERAGE_LABELS.all },
+        { value: 'both', label: COVERAGE_LABELS.both },
+        { value: 'netter_only', label: COVERAGE_LABELS.netter_only },
+        { value: 'has_dafstruk', label: COVERAGE_LABELS.has_dafstruk },
+      ],
+      onChange: (val: string) => {
+        closeCatalogSearchPopover();
+        props.onFilterChange({
+          coverageFilter: val as FilterState['coverageFilter'],
+        });
+      },
+    });
+    covSlot.appendChild(coverageSelectHandle.root);
+  }
+
+  container.querySelector('#axis-topography')?.addEventListener('click', () => {
+    closeCatalogSearchPopover();
+    props.onChangeAxis('topography');
+  });
+  container.querySelector('#axis-blok')?.addEventListener('click', () => {
+    closeCatalogSearchPopover();
+    props.onChangeAxis('blok');
+  });
+  container.querySelector('#btn-all-cards')?.addEventListener('click', () => {
+    closeCatalogSearchPopover();
+    props.onSelectAllBooks();
+  });
+  container.querySelector('#btn-toggle-compact')?.addEventListener('click', () => {
+    closeCatalogSearchPopover();
+    props.onToggleCompactMode();
+  });
 
   const searchInput = container.querySelector<HTMLInputElement>('#catalog-search');
+  const clearBtn = container.querySelector<HTMLButtonElement>('#catalog-search-clear');
+
   searchInput?.addEventListener('input', () => {
     props.onFilterChange({ searchQuery: searchInput.value });
   });
+  searchInput?.addEventListener('focus', () => {
+    if (searchInput.value.trim().length > 0) {
+      syncSearchPopoverAndHighlights(container, { ...props, filter: { ...props.filter, searchQuery: searchInput.value } }, true);
+    }
+  });
+  searchInput?.addEventListener('keydown', (ev) => {
+    if (ev.key === 'Escape') {
+      if (searchPopoverEl) {
+        closeCatalogSearchPopover();
+      } else if (searchInput.value) {
+        searchInput.value = '';
+        props.onFilterChange({ searchQuery: '' });
+      }
+    } else if (ev.key === 'Enter' && searchInput.value.trim()) {
+      ev.preventDefault();
+      closeCatalogSearchPopover();
+      props.onStartStudy();
+    }
+  });
 
-  const covSelect = container.querySelector<HTMLSelectElement>('#coverage-filter');
-  covSelect?.addEventListener('change', () => {
-    props.onFilterChange({ coverageFilter: covSelect.value as FilterState['coverageFilter'] });
+  clearBtn?.addEventListener('click', () => {
+    if (!searchInput) return;
+    searchInput.value = '';
+    searchInput.focus();
+    closeCatalogSearchPopover();
+    props.onFilterChange({ searchQuery: '' });
   });
 
   container.querySelectorAll<HTMLButtonElement>('[data-chip-key]').forEach((btn) => {
     btn.addEventListener('click', () => {
+      closeCatalogSearchPopover();
       const key = btn.dataset.chipKey;
       const val = btn.dataset.chipVal;
       if (key === 'rm-topo' && val) {
@@ -264,12 +579,14 @@ export function renderBookShelfCatalog(container: HTMLElement, props: BookShelfP
     el.addEventListener('click', (e) => {
       const target = e.target as HTMLElement;
       if (target.matches('[data-spine-check]')) return;
+      closeCatalogSearchPopover();
       const id = el.dataset.bookId!;
       props.onSelectBook(id, (e as MouseEvent).shiftKey);
     });
     el.addEventListener('keydown', (e) => {
       if (e.key === 'Enter' || e.key === ' ') {
         e.preventDefault();
+        closeCatalogSearchPopover();
         props.onSelectBook(el.dataset.bookId!, e.shiftKey);
       }
     });
@@ -278,9 +595,20 @@ export function renderBookShelfCatalog(container: HTMLElement, props: BookShelfP
   container.querySelectorAll<HTMLInputElement>('[data-spine-check]').forEach((cb) => {
     cb.addEventListener('click', (e) => e.stopPropagation());
     cb.addEventListener('change', () => {
+      closeCatalogSearchPopover();
       props.onSelectBook(cb.dataset.spineCheck!, true);
     });
   });
 
-  container.querySelector('#btn-start-study')?.addEventListener('click', props.onStartStudy);
+  container.querySelector('#btn-start-study')?.addEventListener('click', () => {
+    closeCatalogSearchPopover();
+    props.onStartStudy();
+  });
+
+  // Sync live highlights (do not pop menu unprompted unless search focused)
+  syncSearchPopoverAndHighlights(
+    container,
+    props,
+    document.activeElement === searchInput && filter.searchQuery.trim().length > 0,
+  );
 }

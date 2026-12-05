@@ -4,6 +4,7 @@ dist-mounted/
 .env
 .env.local
 .local-repo-sim/
+.local-accounts-sim/
 .DS_Store
 *.log
 .vercel

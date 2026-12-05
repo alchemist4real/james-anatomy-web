@@ -6,6 +6,9 @@ import {
   encodeProgressSyncCode,
 } from '../core/progressSync';
 import { UI_ICONS } from './icons';
+import { createCustomSelect } from './CustomSelect';
+
+type CustomSelectHandle = ReturnType<typeof createCustomSelect>;
 
 export interface ProgressSyncModalProps {
   cards: Card[];
@@ -49,6 +52,7 @@ export function openProgressSyncModal(props: ProgressSyncModalProps): () => void
   let isScanning = false;
   const collectedChunks = new Map<number, { total: number; data: string }>();
   let releaseFocus: (() => void) | null = null;
+  let modeSelectHandle: CustomSelectHandle | null = null;
 
   const stopCamera = () => {
     isScanning = false;
@@ -216,6 +220,9 @@ export function openProgressSyncModal(props: ProgressSyncModalProps): () => void
   };
 
   const render = () => {
+    modeSelectHandle?.destroy();
+    modeSelectHandle = null;
+
     cardEl.innerHTML = `
       <div class="modal-header">
         <h2>QR Progress Sync</h2>
@@ -257,10 +264,7 @@ export function openProgressSyncModal(props: ProgressSyncModalProps): () => void
             : `<div class="form-grid">
                 <div class="form-field">
                   <label for="qr-import-mode">Import Mode</label>
-                  <select id="qr-import-mode">
-                    <option value="merge" ${importMode === 'merge' ? 'selected' : ''}>Smart Merge (Keep Latest Progress)</option>
-                    <option value="overwrite" ${importMode === 'overwrite' ? 'selected' : ''}>Overwrite All Progress</option>
-                  </select>
+                  <div id="qr-import-mode-slot"></div>
                 </div>
 
                 <div class="qr-stage">
@@ -345,9 +349,22 @@ export function openProgressSyncModal(props: ProgressSyncModalProps): () => void
       void renderQrCanvas();
     } else {
       const statusEl = cardEl.querySelector<HTMLElement>('#qr-scan-status');
-      cardEl.querySelector<HTMLSelectElement>('#qr-import-mode')?.addEventListener('change', (ev) => {
-        importMode = (ev.target as HTMLSelectElement).value as 'merge' | 'overwrite';
-      });
+      const modeSlot = cardEl.querySelector('#qr-import-mode-slot');
+      if (modeSlot) {
+        modeSelectHandle = createCustomSelect({
+          id: 'qr-import-mode',
+          ariaLabel: 'Import Mode',
+          value: importMode,
+          options: [
+            { value: 'merge', label: 'Smart Merge (Keep Latest Progress)' },
+            { value: 'overwrite', label: 'Overwrite All Progress' },
+          ],
+          onChange: (val) => {
+            importMode = val as 'merge' | 'overwrite';
+          },
+        });
+        modeSlot.replaceWith(modeSelectHandle.root);
+      }
       cardEl.querySelector('#btn-start-scan')?.addEventListener('click', () => void startCameraScan());
       cardEl.querySelector('#btn-stop-scan')?.addEventListener('click', () => {
         stopCamera();
@@ -396,6 +413,8 @@ export function openProgressSyncModal(props: ProgressSyncModalProps): () => void
   };
 
   const close = () => {
+    modeSelectHandle?.destroy();
+    modeSelectHandle = null;
     stopCamera();
     releaseFocus?.();
     backdrop.remove();

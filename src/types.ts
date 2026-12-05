@@ -7,7 +7,6 @@ export type UnsoedBlokId =
   | 'blok_2_1'
   | 'blok_2_2'
   | 'blok_2_3'
-  | 'blok_2_5'
   | 'blok_3_1';
 
 export type ReviewStatus =
@@ -60,10 +59,12 @@ export interface LeitnerState {
   totalReviews: number;
 }
 
+export type CardOrigin = 'builtin' | 'custom' | 'private';
+
 export interface Card {
   id: string;
   netterCode?: string;
-  origin: 'builtin' | 'custom';
+  origin: CardOrigin;
   isModified: boolean;
   deletedAt: number | null;
   topographyNodeId: string;
@@ -197,4 +198,57 @@ export interface UndoSnapshot {
   previousQueue: string[];
   previousQueueIndex: number;
   timestamp: number;
+}
+
+export type ThemePaletteId = 'crimson' | 'obsidian' | 'navy' | 'forest' | 'editorial_light';
+export type FontFamilyId = 'sans' | 'serif' | 'mono' | 'rounded';
+export type FontScaleId = 'compact' | 'normal' | 'large' | 'xlarge';
+export type FlipDisplayMode = 'side-by-side' | 'single-side';
+export type UserRole = 'user' | 'admin';
+
+export interface UserPreferences {
+  palette: ThemePaletteId;
+  fontFamily: FontFamilyId;
+  fontScale: FontScaleId;
+  flipMode: FlipDisplayMode;
+}
+
+export interface DailyActivityRecord {
+  studySeconds: number;
+  cardsReviewed: number;
+  masteredCount: number;
+  partialCount: number;
+  againCount: number;
+}
+
+export interface UserAccountRecord {
+  uid: string;
+  credentialCode: string;
+  username: string;
+  role: UserRole;
+  createdAt: number;
+  updatedAt: number;
+  lastActiveAt: number;
+  preferences: UserPreferences;
+  dailyActivity: Record<string, DailyActivityRecord>;
+  progress: Record<string, LeitnerState>;
+  privateCards: Card[];
+  deletedBuiltInIds?: string[];
+}
+
+export interface AdminUserSummary {
+  uid: string;
+  username: string;
+  role: UserRole;
+  createdAt: number;
+  updatedAt: number;
+  lastActiveAt: number;
+  totalStudySeconds: number;
+  todayStudySeconds: number;
+  todayReviewed: number;
+  totalReviewed: number;
+  masteredCount: number;
+  partialCount: number;
+  privateCardCount: number;
+  dailyActivity: Record<string, DailyActivityRecord>;
 }
