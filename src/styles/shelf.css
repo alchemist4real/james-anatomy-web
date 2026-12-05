@@ -1003,20 +1003,29 @@
     font-size: 9px;
   }
 
+  .axis-switcher {
+    width: 100%;
+    height: 40px;
+    display: flex;
+  }
+
   .axis-btn {
-    padding: 0 11px;
-    font-size: 11.5px;
+    flex: 1;
+    height: 32px;
+    padding: 0 10px;
+    font-size: 12.5px;
+    text-align: center;
   }
 
   .search-pill-wrap {
-    flex: 1 1 55%;
-    max-width: none;
+    flex: 1 1 100%;
+    max-width: 100%;
     min-width: 0;
-    height: 34px;
+    height: 40px;
   }
 
   .coverage-filter-slot {
-    flex: 0 1 42%;
+    flex: 1 1 auto;
     min-width: 0;
   }
 
@@ -1026,7 +1035,13 @@
     width: 100%;
     max-width: 100%;
     min-width: 0;
-    height: 34px;
+    height: 40px;
+  }
+
+  .catalog-toolbar .icon-btn {
+    width: 40px;
+    height: 40px;
+    flex-shrink: 0;
   }
 
   .bookshelf-row {
@@ -1041,27 +1056,27 @@
 
   .book-spine {
     width: 100%;
-    height: 112px;
-    padding: 6px 4px 5px;
+    height: 146px;
+    padding: 8px 4px 6px;
   }
 
   .book-spine.selected {
-    height: 118px;
-    padding-top: 8px;
+    height: 154px;
+    padding-top: 10px;
   }
 
   .spine-code {
-    font-size: 8px;
+    font-size: 8.5px;
     padding-top: 0;
   }
 
   .spine-title {
-    max-height: 58px;
-    font-size: 10px;
+    max-height: 86px;
+    font-size: 11px;
   }
 
   .spine-ratio {
-    font-size: 8.5px;
+    font-size: 9.5px;
   }
 
   .spine-daf-pill {

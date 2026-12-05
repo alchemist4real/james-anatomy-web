@@ -1499,15 +1499,27 @@ button {
   }
 
   .topbar-center {
-    flex: 1 1 auto;
-    min-width: 0;
-    justify-content: center;
-    gap: 4px;
+    display: none;
   }
 
   .topbar-right {
-    flex: 0 0 auto;
-    gap: 4px;
+    flex: 1 1 auto;
+    justify-content: flex-end;
+    gap: 6px;
+  }
+
+  .brand-btn.brand-btn-logo,
+  .icon-btn {
+    width: 36px;
+    height: 36px;
+  }
+
+  .account-pill {
+    height: 36px;
+    max-width: 120px;
+    padding: 0 10px 0 6px;
+    font-size: 12px;
+    gap: 6px;
   }
 
   .accuracy-chip,
