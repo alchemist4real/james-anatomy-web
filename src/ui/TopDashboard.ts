@@ -27,6 +27,7 @@ export interface TopDashboardProps {
   onOpenAccount?: () => void;
   onOpenPrefs?: () => void;
   onOpenAdmin?: () => void;
+  onStartTour?: () => void;
 }
 
 let cleanupMoreMenu: (() => void) | null = null;
@@ -132,6 +133,9 @@ export function renderTopDashboard(container: HTMLElement, props: TopDashboardPr
             <button type="button" class="icon-btn topbar-more-item" id="btn-reset" role="menuitem" title="Reset Progress" aria-label="Reset">
               ${UI_ICONS.reset}<span class="more-item-label">Reset</span>
             </button>
+            <button type="button" class="icon-btn topbar-more-item" id="btn-tour" role="menuitem" title="Guided Feature Tour" aria-label="Tour">
+              ${UI_ICONS.help}<span class="more-item-label">Guided Tour</span>
+            </button>
             ${
               isAdmin
                 ? `<button type="button" class="icon-btn topbar-more-item" id="btn-admin" role="menuitem" title="Admin Dashboard" aria-label="Admin">
@@ -220,5 +224,9 @@ export function renderTopDashboard(container: HTMLElement, props: TopDashboardPr
   container.querySelector('#btn-admin')?.addEventListener('click', () => {
     closeMoreMenu();
     props.onOpenAdmin?.();
+  });
+  container.querySelector('#btn-tour')?.addEventListener('click', () => {
+    closeMoreMenu();
+    props.onStartTour?.();
   });
 }

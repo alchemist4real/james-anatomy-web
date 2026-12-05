@@ -96,6 +96,7 @@ import {
 import { openDafstrukExplorerModal } from './ui/DafstrukExplorer';
 import { openProgressSyncModal } from './ui/ProgressSyncModal';
 import { openAccountModal } from './ui/AccountModal';
+import { startGuidedTour } from './ui/GuidedTour';
 import { openPreferencesModal } from './ui/PreferencesModal';
 import { openAdminDashboardModal } from './ui/AdminDashboardModal';
 
@@ -352,6 +353,13 @@ class JamesAnatomyApp {
     this.rebuildQueue();
     this.render();
     this.registerServiceWorker();
+    if (this.view === 'catalog' && this.closeOverlayFn === null) {
+      window.setTimeout(() => {
+        if (this.view === 'catalog' && this.closeOverlayFn === null) {
+          startGuidedTour();
+        }
+      }, 650);
+    }
   }
 
   private registerServiceWorker(): void {
@@ -1779,6 +1787,13 @@ class JamesAnatomyApp {
       onOpenAccount: () => this.openAccountDialog(),
       onOpenPrefs: () => this.openPreferencesDialog(),
       onOpenAdmin: () => this.openAdminDialog(),
+      onStartTour: () => {
+        if (this.view !== 'catalog') {
+          this.view = 'catalog';
+          this.render();
+        }
+        window.setTimeout(() => startGuidedTour({ force: true }), 120);
+      },
     });
 
     if (this.view === 'catalog') {

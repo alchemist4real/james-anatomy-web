@@ -13,6 +13,7 @@
     "dataset:build": "python scripts/build_web_dataset.py"
   },
   "dependencies": {
+    "driver.js": "^1.14.0",
     "idb": "^8.0.2",
     "jsqr": "^1.4.0",
     "jszip": "^3.10.1",
