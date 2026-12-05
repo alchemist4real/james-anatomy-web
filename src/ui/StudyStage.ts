@@ -19,15 +19,19 @@ export interface StudyStageProps {
   onZoomChange: (zoom: number, panX: number, panY: number) => void;
   onToggleMobilePeek: () => void;
   onFlip: () => void;
-  onGrade: (box: MasteryBox) => void;
+  onGrade: (box: MasteryBox, fromGesture?: boolean) => void;
   onManualMove: (box: MasteryBox) => void;
   onUndo: () => void;
+  onMoveDeck: (card: Card) => void;
   onEditCard: (card: Card) => void;
   onDeleteCard: (card: Card) => void;
   onResetFilters: () => void;
   onAddCard: () => void;
   onOpenDafstruk: () => void;
 }
+
+const SWIPE_COMMIT_PX = 72;
+const SWIPE_STAMP_PX = 24;
 
 export function renderStudyStage(container: HTMLElement, props: StudyStageProps): void {
   const { card } = props;
@@ -75,13 +79,13 @@ export function renderStudyStage(container: HTMLElement, props: StudyStageProps)
   const renderImagePane = (paneId: string, extraClass = '') => {
     if (!activeImg) {
       return `
-        <div class="${extraClass}" style="display:flex;align-items:center;justify-content:center;padding:24px;background:var(--cream-plate);">
-          ${paneId === 'back-pane' ? `<button type="button" class="btn mobile-close-peek" id="btn-close-peek">← Answers</button>` : ''}
+        <div class="${extraClass}" id="${paneId}" style="display:flex;align-items:center;justify-content:center;padding:24px;background:var(--cream-plate);">
+          ${paneId === 'back-pane' ? `<button type="button" class="btn mobile-close-peek" data-stop-flip="true" id="btn-close-peek">← Answers</button>` : ''}
           <div class="text-front-card">
             <span class="badge badge-ochre">${escapeHtml(covLabel)}</span>
             <h2>${escapeHtml(card.front.textPrompt || card.back.titleSourceEn)}</h2>
             <p style="font-size:13px;color:var(--ink-muted);">
-              Text recall card without image. Tap <strong>Edit</strong> to attach an image.
+              Text recall card without image. Tap <strong>Edit</strong> to attach an image, or tap card to flip.
             </p>
           </div>
         </div>
@@ -184,10 +188,10 @@ export function renderStudyStage(container: HTMLElement, props: StudyStageProps)
         : '';
 
     return `
-      <div class="back-answer-pane">
+      <div class="back-answer-pane" id="ja-back-answers">
         ${
           hasImages
-            ? `<div class="mobile-peek-bar">
+            ? `<div class="mobile-peek-bar" data-stop-flip="true">
                 <button type="button" class="btn" id="btn-mobile-peek">
                   ${UI_ICONS.eye}<span>Peek Plate</span>
                 </button>
@@ -220,18 +224,20 @@ export function renderStudyStage(container: HTMLElement, props: StudyStageProps)
       </div>
 
       <div class="micro-right">
-        <div class="manual-move-pill" role="group" aria-label="Move Box">
-          <button type="button" class="move-btn ${card.leitner.box === 1 ? 'active' : ''}" data-move-box="1" title="Move to Box 1 · Unseen" aria-label="Box 1 Unseen"><span class="dot dot-1"></span></button>
-          <button type="button" class="move-btn ${card.leitner.box === 2 ? 'active' : ''}" data-move-box="2" title="Move to Box 2 · Partial" aria-label="Box 2 Partial"><span class="dot dot-2"></span></button>
-          <button type="button" class="move-btn ${card.leitner.box === 3 ? 'active' : ''}" data-move-box="3" title="Move to Box 3 · Mastered" aria-label="Box 3 Mastered"><span class="dot dot-3"></span></button>
+        <div class="manual-move-pill" role="group" aria-label="Move Mastery Box">
+          <button type="button" class="move-btn ${card.leitner.box === 1 ? 'active' : ''}" data-move-box="1" title="Move to Box 1 · Unseen" aria-label="Move to Box 1 Unseen"><span class="dot dot-1"></span><span class="move-txt-full">Unseen</span><span class="move-txt-short">1</span></button>
+          <button type="button" class="move-btn ${card.leitner.box === 2 ? 'active' : ''}" data-move-box="2" title="Move to Box 2 · Partial" aria-label="Move to Box 2 Partial"><span class="dot dot-2"></span><span class="move-txt-full">Partial</span><span class="move-txt-short">2</span></button>
+          <button type="button" class="move-btn ${card.leitner.box === 3 ? 'active' : ''}" data-move-box="3" title="Move to Box 3 · Mastered" aria-label="Move to Box 3 Mastered"><span class="dot dot-3"></span><span class="move-txt-full">Mastered</span><span class="move-txt-short">3</span></button>
         </div>
+        <button type="button" class="icon-btn" id="btn-move-deck" title="Move Card to Another Deck" aria-label="Move Deck">${UI_ICONS.folderMove}</button>
         <button type="button" class="icon-btn" id="btn-edit-card" title="Edit Card" aria-label="Edit Card">${UI_ICONS.edit}</button>
         <button type="button" class="icon-btn" id="btn-delete-card" title="Delete Card" aria-label="Delete Card">${UI_ICONS.trash}</button>
       </div>
     </div>
 
     <main class="study-stage">
-      <div class="card-surface">
+      <div class="card-surface" id="ja-card-surface" title="${props.face === 'front' ? 'Tap card to flip · Swipe → Mastered / ← Partial / ↑ Again' : 'Tap card to flip back · Swipe → Mastered / ← Partial / ↑ Again'}">
+        <div id="ja-swipe-stamp" class="swipe-stamp" aria-hidden="true"></div>
         ${
           props.face === 'front'
             ? renderImagePane('front-pane', 'front-viewer')
@@ -249,13 +255,10 @@ export function renderStudyStage(container: HTMLElement, props: StudyStageProps)
       </button>
       ${
         props.face === 'front'
-          ? `<button type="button" class="dock-btn flip-primary" id="btn-flip" title="Flip Card (Space)">
-              ${UI_ICONS.flip}<span>Flip Card</span>
-            </button>`
-          : `<button type="button" class="dock-btn dock-icon-only" id="btn-flip" title="Front (Space)" aria-label="Front">${UI_ICONS.flip}</button>
-             <button type="button" class="dock-btn grade-1" data-grade="1" title="Again (1 / Left Arrow)">${UI_ICONS.x}<span>Again</span></button>
-             <button type="button" class="dock-btn grade-2" data-grade="2" title="Partial (2 / Down Arrow)">${UI_ICONS.minus}<span>Partial</span></button>
-             <button type="button" class="dock-btn grade-3" data-grade="3" title="Mastered (3 / Right Arrow)">${UI_ICONS.check}<span>Mastered</span></button>`
+          ? `<span class="dock-hint-pill" id="ja-dock-hint">Tap card to flip · Swipe → Mastered · ← Partial · ↑ Again</span>`
+          : `<button type="button" class="dock-btn grade-2" data-grade="2" title="Partial (2 / Swipe Left)">${UI_ICONS.arrowLeft}<span>Partial</span></button>
+             <button type="button" class="dock-btn grade-1" data-grade="1" title="Again (1 / Swipe Up)">${UI_ICONS.arrowUp}<span>Again</span></button>
+             <button type="button" class="dock-btn grade-3" data-grade="3" title="Mastered (3 / Swipe Right)"><span>Mastered</span>${UI_ICONS.arrowRight}</button>`
       }
     </footer>
   `;
@@ -264,6 +267,9 @@ export function renderStudyStage(container: HTMLElement, props: StudyStageProps)
   const paneEl = container.querySelector<HTMLElement>(`#${paneId}`);
   const imgEl = container.querySelector<HTMLImageElement>(`#${paneId}-img`);
   const errEl = container.querySelector<HTMLElement>(`#${paneId}-err`);
+  const cardSurfaceEl = container.querySelector<HTMLElement>('#ja-card-surface');
+  const stampEl = container.querySelector<HTMLElement>('#ja-swipe-stamp');
+  const answersEl = container.querySelector<HTMLElement>('#ja-back-answers');
 
   if (activeImg && imgEl) {
     const loadImg = async () => {
@@ -294,6 +300,11 @@ export function renderStudyStage(container: HTMLElement, props: StudyStageProps)
       void loadImg();
     });
   }
+
+  // Shared pointer state between zoom/pan on image pane and card swipe/tap-to-flip
+  const activePointers = new Map<number, PointerEvent>();
+  let liveZoom = props.zoom;
+  let wasMultiTouch = false;
 
   if (paneEl) {
     paneEl.querySelector(`#${paneId}-zoom-in`)?.addEventListener('click', (e) => {
@@ -331,16 +342,13 @@ export function renderStudyStage(container: HTMLElement, props: StudyStageProps)
       { passive: false },
     );
 
-    const activePointers = new Map<number, PointerEvent>();
-    let startX = 0;
-    let startY = 0;
+    let panStartX = 0;
+    let panStartY = 0;
     let basePanX = props.panX;
     let basePanY = props.panY;
-    let liveZoom = props.zoom;
     let pinchBaseDist = 0;
     let pinchBaseZoom = props.zoom;
-    let wasMultiTouch = false;
-    let dragging = false;
+    let panningZoomed = false;
 
     const getPinchDist = (): number => {
       const pts = Array.from(activePointers.values());
@@ -351,19 +359,21 @@ export function renderStudyStage(container: HTMLElement, props: StudyStageProps)
     paneEl.addEventListener('pointerdown', (e) => {
       if ((e.target as HTMLElement).closest('[data-stop-flip]')) return;
       activePointers.set(e.pointerId, e);
-      paneEl.setPointerCapture(e.pointerId);
 
       if (activePointers.size === 1) {
-        dragging = true;
         wasMultiTouch = false;
-        startX = e.clientX;
-        startY = e.clientY;
-        basePanX = props.panX;
-        basePanY = props.panY;
-        liveZoom = props.zoom;
-        paneEl.classList.add('is-panning');
+        if (props.zoom > 1) {
+          panningZoomed = true;
+          panStartX = e.clientX;
+          panStartY = e.clientY;
+          basePanX = props.panX;
+          basePanY = props.panY;
+          liveZoom = props.zoom;
+          paneEl.setPointerCapture(e.pointerId);
+          paneEl.classList.add('is-panning');
+        }
       } else if (activePointers.size === 2) {
-        dragging = false;
+        panningZoomed = false;
         wasMultiTouch = true;
         pinchBaseDist = getPinchDist();
         pinchBaseZoom = liveZoom;
@@ -383,50 +393,225 @@ export function renderStudyStage(container: HTMLElement, props: StudyStageProps)
         return;
       }
 
-      if (dragging && liveZoom > 1) {
-        const dx = e.clientX - startX;
-        const dy = e.clientY - startY;
+      if (panningZoomed && liveZoom > 1) {
+        const dx = e.clientX - panStartX;
+        const dy = e.clientY - panStartY;
         if (imgEl) {
           imgEl.style.transform = `translate(${basePanX + dx}px, ${basePanY + dy}px) scale(${liveZoom})`;
         }
       }
     });
 
-    const handlePointerEnd = (e: PointerEvent) => {
+    const handlePaneEnd = (e: PointerEvent) => {
       if (!activePointers.has(e.pointerId)) return;
       activePointers.delete(e.pointerId);
 
       if (wasMultiTouch) {
         if (activePointers.size === 0) {
-          dragging = false;
+          panningZoomed = false;
           paneEl.classList.remove('is-panning');
           props.onZoomChange(liveZoom, liveZoom === 1 ? 0 : basePanX, liveZoom === 1 ? 0 : basePanY);
         }
         return;
       }
 
-      if (!dragging) return;
-      dragging = false;
+      if (!panningZoomed) return;
+      panningZoomed = false;
       paneEl.classList.remove('is-panning');
-      const dist = Math.hypot(e.clientX - startX, e.clientY - startY);
+      const dist = Math.hypot(e.clientX - panStartX, e.clientY - panStartY);
       if (liveZoom > 1 && dist >= 5) {
-        props.onZoomChange(liveZoom, basePanX + (e.clientX - startX), basePanY + (e.clientY - startY));
-      } else if (dist < 5 && props.face === 'front') {
+        props.onZoomChange(liveZoom, basePanX + (e.clientX - panStartX), basePanY + (e.clientY - panStartY));
+      } else if (dist < 5) {
         props.onFlip();
       }
     };
 
-    paneEl.addEventListener('pointerup', handlePointerEnd);
-    paneEl.addEventListener('pointercancel', handlePointerEnd);
+    paneEl.addEventListener('pointerup', handlePaneEnd);
+    paneEl.addEventListener('pointercancel', handlePaneEnd);
   }
 
-  container.querySelector('#btn-mobile-peek')?.addEventListener('click', props.onToggleMobilePeek);
+  // Unified Tap-to-Flip & Swipe Grading (Right=Mastered, Left=Partial, Up=Again) when zoom === 1
+  if (cardSurfaceEl && stampEl) {
+    let pointerId: number | null = null;
+    let startX = 0;
+    let startY = 0;
+    let startedInAnswers = false;
+    let decided = false;
+    let swiping = false;
+    let cancelled = false;
+    let swipeDir: 'right' | 'left' | 'up' | null = null;
+
+    const resetSwipeVisuals = (animate = true) => {
+      stampEl.className = 'swipe-stamp';
+      stampEl.textContent = '';
+      cardSurfaceEl.style.userSelect = '';
+      cardSurfaceEl.style.transition = animate ? 'transform 190ms cubic-bezier(0.22, 1, 0.36, 1)' : 'none';
+      cardSurfaceEl.style.transform = '';
+    };
+
+    const detachWindowListeners = () => {
+      window.removeEventListener('pointermove', onWinMove);
+      window.removeEventListener('pointerup', onWinEnd);
+      window.removeEventListener('pointercancel', onWinCancel);
+    };
+
+    const onWinMove = (e: PointerEvent) => {
+      if (!cardSurfaceEl.isConnected) {
+        detachWindowListeners();
+        return;
+      }
+      if (e.pointerId !== pointerId || cancelled || props.zoom > 1 || activePointers.size >= 2) {
+        if (activePointers.size >= 2 && !cancelled) {
+          cancelled = true;
+          swiping = false;
+          resetSwipeVisuals(true);
+        }
+        return;
+      }
+
+      const dx = e.clientX - startX;
+      const dy = e.clientY - startY;
+      const absX = Math.abs(dx);
+      const absY = Math.abs(dy);
+
+      if (!decided && Math.hypot(dx, dy) > 10) {
+        decided = true;
+        if (startedInAnswers) {
+          const isScrollable =
+            answersEl !== null && answersEl.scrollHeight > answersEl.clientHeight + 4;
+          if (absX > absY * 1.15) {
+            swiping = true;
+          } else if (
+            dy < 0 &&
+            absY > absX * 1.15 &&
+            (e.pointerType === 'mouse' || !isScrollable)
+          ) {
+            swiping = true;
+          } else {
+            cancelled = true;
+            return;
+          }
+        } else {
+          if (absX > absY * 1.05 || (dy < 0 && absY > absX * 1.05)) {
+            swiping = true;
+          } else if (dy > 14) {
+            cancelled = true;
+            return;
+          }
+        }
+        if (swiping) {
+          cardSurfaceEl.style.userSelect = 'none';
+          window.getSelection()?.removeAllRanges();
+        }
+      }
+
+      if (!swiping) return;
+
+      let tx = dx;
+      let ty = dy * 0.18;
+      let rot = Math.max(-14, Math.min(14, dx / 22));
+
+      if (dy < -SWIPE_STAMP_PX && absY > absX * 1.15) {
+        swipeDir = 'up';
+        tx = dx * 0.22;
+        ty = dy;
+        rot = 0;
+        stampEl.className = 'swipe-stamp stamp-again visible';
+        stampEl.textContent = '↑ AGAIN';
+      } else if (dx > SWIPE_STAMP_PX && absX >= absY) {
+        swipeDir = 'right';
+        stampEl.className = 'swipe-stamp stamp-mastered visible';
+        stampEl.textContent = 'MASTERED →';
+      } else if (dx < -SWIPE_STAMP_PX && absX >= absY) {
+        swipeDir = 'left';
+        stampEl.className = 'swipe-stamp stamp-partial visible';
+        stampEl.textContent = '← PARTIAL';
+      } else {
+        swipeDir = null;
+        stampEl.className = 'swipe-stamp';
+        stampEl.textContent = '';
+      }
+
+      cardSurfaceEl.style.transition = 'none';
+      cardSurfaceEl.style.transform = `translate3d(${tx}px, ${ty}px, 0) rotate(${rot}deg)`;
+    };
+
+    const onWinEnd = (e: PointerEvent) => {
+      if (e.pointerId !== pointerId) return;
+      detachWindowListeners();
+      pointerId = null;
+
+      if (!cardSurfaceEl.isConnected || cancelled || wasMultiTouch || props.zoom > 1) {
+        resetSwipeVisuals(true);
+        return;
+      }
+
+      const dx = e.clientX - startX;
+      const dy = e.clientY - startY;
+      const dist = Math.hypot(dx, dy);
+
+      if (swiping) {
+        if (swipeDir === 'right' && dx >= SWIPE_COMMIT_PX) {
+          props.onGrade(3, true);
+          return;
+        }
+        if (swipeDir === 'left' && dx <= -SWIPE_COMMIT_PX) {
+          props.onGrade(2, true);
+          return;
+        }
+        if (swipeDir === 'up' && dy <= -SWIPE_COMMIT_PX) {
+          props.onGrade(1, true);
+          return;
+        }
+        resetSwipeVisuals(true);
+        return;
+      }
+
+      // Tap anywhere on card to flip Front <-> Back
+      if (dist < 8) {
+        const selText = window.getSelection()?.toString()?.trim();
+        if (startedInAnswers && selText) return;
+        props.onFlip();
+      }
+    };
+
+    const onWinCancel = (e: PointerEvent) => {
+      if (e.pointerId !== pointerId) return;
+      detachWindowListeners();
+      pointerId = null;
+      resetSwipeVisuals(true);
+    };
+
+    cardSurfaceEl.addEventListener('pointerdown', (e) => {
+      if (props.zoom > 1 || e.button > 0) return;
+      const target = e.target as HTMLElement;
+      if (target.closest('[data-stop-flip], button, a, input, select, textarea')) return;
+
+      pointerId = e.pointerId;
+      startX = e.clientX;
+      startY = e.clientY;
+      startedInAnswers = Boolean(target.closest('.back-answer-pane'));
+      decided = false;
+      swiping = false;
+      cancelled = false;
+      swipeDir = null;
+
+      window.addEventListener('pointermove', onWinMove);
+      window.addEventListener('pointerup', onWinEnd);
+      window.addEventListener('pointercancel', onWinCancel);
+    });
+  }
+
+  container.querySelector('#btn-mobile-peek')?.addEventListener('click', (e) => {
+    e.stopPropagation();
+    props.onToggleMobilePeek();
+  });
   container.querySelector('#btn-close-peek')?.addEventListener('click', (e) => {
     e.stopPropagation();
     props.onToggleMobilePeek();
   });
-  container.querySelector('#btn-flip')?.addEventListener('click', props.onFlip);
   container.querySelector('#btn-undo')?.addEventListener('click', props.onUndo);
+  container.querySelector('#btn-move-deck')?.addEventListener('click', () => props.onMoveDeck(card));
   container.querySelector('#btn-edit-card')?.addEventListener('click', () => props.onEditCard(card));
   container.querySelector('#btn-delete-card')?.addEventListener('click', () => props.onDeleteCard(card));
 
@@ -443,10 +628,12 @@ export function renderStudyStage(container: HTMLElement, props: StudyStageProps)
   });
 }
 
-export function nudgeFlipButton(): void {
-  const btn = document.querySelector<HTMLElement>('#btn-flip');
-  if (!btn) return;
-  btn.classList.remove('nudge');
-  void btn.offsetWidth;
-  btn.classList.add('nudge');
+export function nudgeFlipHint(): void {
+  const hint =
+    document.querySelector<HTMLElement>('#ja-dock-hint') ??
+    document.querySelector<HTMLElement>('#ja-card-surface');
+  if (!hint) return;
+  hint.classList.remove('nudge');
+  void hint.offsetWidth;
+  hint.classList.add('nudge');
 }

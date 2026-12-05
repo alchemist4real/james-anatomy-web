@@ -8,8 +8,9 @@ import type {
 } from '../types';
 import { escapeHtml, showToast, slugify, trapFocus } from '../core/dom';
 import { createInitialLeitner } from '../core/leitner';
-import { compressImageToWebP, saveImageBlob } from '../storage/db';
+import { compressImageToWebP } from '../storage/db';
 import { getMountConfig } from '../core/assetResolver';
+import { UI_ICONS } from './icons';
 
 export interface CardModalOptions {
   mode: 'create' | 'edit';
@@ -17,7 +18,13 @@ export interface CardModalOptions {
   taxonomy: TaxonomyData;
   defaultTopographyId?: string;
   defaultBlokId?: UnsoedBlokId;
-  onSave: (card: Card) => Promise<void>;
+  prefill?: {
+    titleTa2?: string;
+    titleEn?: string;
+    comment?: string;
+    clinical?: string;
+  };
+  onSave: (card: Card, pendingBlobs: Map<string, Blob>) => Promise<void>;
   onClose: () => void;
 }
 
@@ -29,8 +36,8 @@ export function openCardEditorModal(opts: CardModalOptions): () => void {
   backdrop.setAttribute('aria-modal', 'true');
 
   const formState = {
-    titleTa2: existing?.back.titleTa2Converted ?? '',
-    titleEn: existing?.back.titleSourceEn ?? '',
+    titleTa2: existing?.back.titleTa2Converted ?? opts.prefill?.titleTa2 ?? '',
+    titleEn: existing?.back.titleSourceEn ?? opts.prefill?.titleEn ?? '',
     topoId:
       existing?.topographyNodeId ||
       opts.defaultTopographyId ||
@@ -39,10 +46,12 @@ export function openCardEditorModal(opts: CardModalOptions): () => void {
     selectedBloks: new Set<UnsoedBlokId>(
       existing?.unsoedBlokIds ?? (opts.defaultBlokId ? [opts.defaultBlokId] : ['blok_1_2']),
     ),
-    comment: existing?.back.commentBlock ?? '',
-    clinical: existing?.back.clinicalBlock ?? '',
+    comment: existing?.back.commentBlock ?? opts.prefill?.comment ?? '',
+    clinical: existing?.back.clinicalBlock ?? opts.prefill?.clinical ?? '',
   };
 
+  const pendingBlobs = new Map<string, Blob>();
+  let isSaving = false;
   let workingImages: CardImageRef[] = existing ? structuredClone(existing.front.images) : [];
   let labels: LabelAnswer[] = existing
     ? structuredClone(existing.back.labelAnswers)
@@ -148,7 +157,7 @@ export function openCardEditorModal(opts: CardModalOptions): () => void {
                       `,
                       )
                       .join('')
-                  : '<span style="font-size:11px;color:var(--ink-muted);">No images yet (saved as text recall card).</span>'
+                  : '<span style="font-size:11px;color:var(--ink-muted);">No images yet (text recall card). Uploads sync directly to repo storage.</span>'
               }
             </div>
           </div>
@@ -215,7 +224,8 @@ export function openCardEditorModal(opts: CardModalOptions): () => void {
     cardEl.querySelectorAll<HTMLButtonElement>('[data-rm-img]').forEach((btn) => {
       btn.addEventListener('click', () => {
         syncInputsToMemory();
-        workingImages.splice(Number(btn.dataset.rmImg), 1);
+        const removed = workingImages.splice(Number(btn.dataset.rmImg), 1)[0];
+        if (removed) pendingBlobs.delete(removed.assetId);
         render();
       });
     });
@@ -227,7 +237,7 @@ export function openCardEditorModal(opts: CardModalOptions): () => void {
         try {
           const { blob, width, height } = await compressImageToWebP(file);
           const assetId = `custom_${Date.now()}_${Math.random().toString(36).slice(2, 7)}`;
-          await saveImageBlob(assetId, blob);
+          pendingBlobs.set(assetId, blob);
           workingImages.push({
             assetId,
             storageType: 'blob',
@@ -244,7 +254,8 @@ export function openCardEditorModal(opts: CardModalOptions): () => void {
       render();
     });
 
-    cardEl.querySelector('#ce-save')?.addEventListener('click', async () => {
+    cardEl.querySelector<HTMLButtonElement>('#ce-save')?.addEventListener('click', async () => {
+      if (isSaving) return;
       syncInputsToMemory();
       const titleTa2 = formState.titleTa2.trim();
       const titleEn = formState.titleEn.trim() || titleTa2;
@@ -260,6 +271,10 @@ export function openCardEditorModal(opts: CardModalOptions): () => void {
       const now = Date.now();
       const cleanedLabels = labels.filter((l) => l.ta2LatinDisplay || l.sourceTextEn);
       const topoTitle = opts.taxonomy.topography.find((t) => t.id === topoId)?.title ?? topoId;
+      const preservedSub =
+        existing && existing.topographyNodeId === topoId && existing.topographyAncestry[2]
+          ? [existing.topographyAncestry[2]]
+          : [];
 
       const nextTags = [
         `topografi::${slugify(topoTitle)}`,
@@ -272,7 +287,7 @@ export function openCardEditorModal(opts: CardModalOptions): () => void {
             ...existing,
             isModified: true,
             topographyNodeId: topoId,
-            topographyAncestry: [topoId, topoTitle],
+            topographyAncestry: [topoId, topoTitle, ...preservedSub],
             unsoedBlokIds: selectedBloks,
             tags: nextTags,
             front: {
@@ -318,8 +333,24 @@ export function openCardEditorModal(opts: CardModalOptions): () => void {
             updatedAt: now,
           };
 
-      await opts.onSave(nextCard);
-      close();
+      const saveBtn = cardEl.querySelector<HTMLButtonElement>('#ce-save');
+      isSaving = true;
+      if (saveBtn) {
+        saveBtn.disabled = true;
+        saveBtn.textContent = opts.mode === 'create' || existing?.origin === 'custom' ? 'Saving to repo...' : 'Saving...';
+      }
+      try {
+        await opts.onSave(nextCard, pendingBlobs);
+        isSaving = false;
+        close();
+      } catch (err) {
+        isSaving = false;
+        if (saveBtn && saveBtn.isConnected) {
+          saveBtn.disabled = false;
+          saveBtn.textContent = 'Save Card';
+        }
+        showToast(err instanceof Error ? err.message : 'Failed to save card.');
+      }
     });
 
     releaseFocus?.();
@@ -327,6 +358,7 @@ export function openCardEditorModal(opts: CardModalOptions): () => void {
   };
 
   const close = () => {
+    if (isSaving) return;
     releaseFocus?.();
     backdrop.remove();
     opts.onClose();
@@ -772,6 +804,267 @@ export function openExportModal(
     releaseFocus?.();
     backdrop.remove();
     handlers.onClose();
+  };
+
+  backdrop.addEventListener('click', (e) => {
+    if (e.target === backdrop) close();
+  });
+
+  render();
+  return close;
+}
+
+export function openPasscodeModal(
+  verifyFn: (code: string) => Promise<boolean>,
+  onUnlocked: (code: string) => void,
+  onClose: () => void,
+  purpose = 'add or save cards to repo storage',
+): () => void {
+  const backdrop = document.createElement('div');
+  backdrop.className = 'modal-backdrop';
+  backdrop.setAttribute('role', 'dialog');
+  backdrop.setAttribute('aria-modal', 'true');
+  backdrop.innerHTML = `
+    <div class="modal-card" style="max-width:420px;">
+      <div class="modal-header">
+        <h2 style="display:inline-flex;align-items:center;gap:8px;">${UI_ICONS.lock}<span>Passcode Required</span></h2>
+        <button type="button" class="modal-close" id="pc-close">Close</button>
+      </div>
+      <div class="modal-body">
+        <p style="margin-top:0;font-size:13px;color:var(--ink-muted);">
+          Enter the admin passcode to ${escapeHtml(purpose)}.
+        </p>
+        <form id="pc-form" class="form-grid">
+          <div class="form-field">
+            <label for="pc-input">Passcode</label>
+            <input id="pc-input" type="password" autocomplete="current-password" placeholder="Enter passcode..." autofocus />
+          </div>
+          <div id="pc-error" style="min-height:18px;font-size:12px;font-weight:700;color:var(--crimson);"></div>
+        </form>
+      </div>
+      <div class="modal-footer">
+        <button type="button" class="btn" id="pc-cancel">Cancel</button>
+        <button type="submit" form="pc-form" class="btn btn-primary" id="pc-submit">Unlock</button>
+      </div>
+    </div>
+  `;
+  document.body.appendChild(backdrop);
+  const cardEl = backdrop.querySelector<HTMLElement>('.modal-card')!;
+  const releaseFocus = trapFocus(cardEl);
+  const input = backdrop.querySelector<HTMLInputElement>('#pc-input')!;
+  const errEl = backdrop.querySelector<HTMLElement>('#pc-error')!;
+  const submitBtn = backdrop.querySelector<HTMLButtonElement>('#pc-submit')!;
+
+  let busy = false;
+  const close = () => {
+    if (busy) return;
+    releaseFocus();
+    backdrop.remove();
+    onClose();
+  };
+
+  backdrop.addEventListener('click', (e) => {
+    if (e.target === backdrop) close();
+  });
+  backdrop.querySelector('#pc-close')?.addEventListener('click', close);
+  backdrop.querySelector('#pc-cancel')?.addEventListener('click', close);
+
+  backdrop.querySelector<HTMLFormElement>('#pc-form')?.addEventListener('submit', async (ev) => {
+    ev.preventDefault();
+    if (busy) return;
+    const code = input.value.trim();
+    if (!code) {
+      errEl.textContent = 'Please enter the passcode.';
+      input.focus();
+      return;
+    }
+    busy = true;
+    submitBtn.disabled = true;
+    submitBtn.textContent = 'Verifying...';
+    errEl.textContent = '';
+    try {
+      const ok = await verifyFn(code);
+      if (!ok) {
+        busy = false;
+        submitBtn.disabled = false;
+        submitBtn.textContent = 'Unlock';
+        errEl.textContent = 'Invalid passcode.';
+        input.select();
+        return;
+      }
+      busy = false;
+      releaseFocus();
+      backdrop.remove();
+      onClose();
+      onUnlocked(code);
+    } catch (err) {
+      busy = false;
+      submitBtn.disabled = false;
+      submitBtn.textContent = 'Unlock';
+      errEl.textContent = err instanceof Error ? err.message : 'Verification failed.';
+    }
+  });
+
+  window.setTimeout(() => input.focus(), 20);
+  return close;
+}
+
+export function openMoveDeckModal(
+  card: Card,
+  taxonomy: TaxonomyData,
+  onMove: (patch: {
+    topographyNodeId: string;
+    topographyAncestry: string[];
+    unsoedBlokIds: UnsoedBlokId[];
+  }) => Promise<void>,
+  onClose: () => void,
+): () => void {
+  const state = {
+    topoId: card.topographyNodeId || taxonomy.topography[0]?.id || 'sec_01',
+    subtopic: card.topographyAncestry[2] || '',
+    bloks: new Set<UnsoedBlokId>(card.unsoedBlokIds),
+  };
+  let busy = false;
+
+  const backdrop = document.createElement('div');
+  backdrop.className = 'modal-backdrop';
+  backdrop.setAttribute('role', 'dialog');
+  backdrop.setAttribute('aria-modal', 'true');
+  const cardEl = document.createElement('div');
+  cardEl.className = 'modal-card';
+  cardEl.style.maxWidth = '500px';
+  backdrop.appendChild(cardEl);
+  document.body.appendChild(backdrop);
+
+  let releaseFocus: (() => void) | null = null;
+
+  const render = () => {
+    const sec = taxonomy.topography.find((t) => t.id === state.topoId) ?? taxonomy.topography[0];
+    const subtopics = Array.from(
+      new Set([...(sec?.subtopics ?? []), ...(state.subtopic ? [state.subtopic] : [])]),
+    );
+
+    cardEl.innerHTML = `
+      <div class="modal-header">
+        <h2 style="display:inline-flex;align-items:center;gap:8px;">${UI_ICONS.folderMove}<span>Move Deck · ${escapeHtml(card.id)}</span></h2>
+        <button type="button" class="modal-close" id="md-close">Close</button>
+      </div>
+      <div class="modal-body">
+        <p style="margin-top:0;font-size:13px;color:var(--ink-muted);">
+          Reassign <strong>${escapeHtml(card.back.titleTa2Converted)}</strong> to another Book Section or Unsoed Blok deck.
+        </p>
+        <div class="form-grid">
+          <div class="form-field">
+            <label for="md-topo">Axis 1 · Book Section</label>
+            <select id="md-topo">
+              ${taxonomy.topography
+                .map(
+                  (t) =>
+                    `<option value="${escapeHtml(t.id)}" ${t.id === state.topoId ? 'selected' : ''}>${escapeHtml(t.code)} — ${escapeHtml(t.title)}</option>`,
+                )
+                .join('')}
+            </select>
+          </div>
+
+          <div class="form-field">
+            <label for="md-sub">Subtopic (Optional)</label>
+            <select id="md-sub">
+              <option value="">General / Unspecified</option>
+              ${subtopics
+                .map(
+                  (s) =>
+                    `<option value="${escapeHtml(s)}" ${s === state.subtopic ? 'selected' : ''}>${escapeHtml(s)}</option>`,
+                )
+                .join('')}
+            </select>
+          </div>
+
+          <div class="form-field">
+            <label>Axis 2 · Unsoed Bloks</label>
+            <div style="display:flex;flex-wrap:wrap;gap:10px;padding:4px 0;">
+              ${taxonomy.unsoedBloks
+                .map(
+                  (b) => `
+                  <label style="display:inline-flex;align-items:center;gap:5px;font-size:12px;text-transform:none;color:var(--ink);font-weight:600;cursor:pointer;">
+                    <input type="checkbox" data-md-blok="${escapeHtml(b.id)}" ${state.bloks.has(b.id) ? 'checked' : ''} style="width:auto;" />
+                    ${escapeHtml(b.code)}
+                  </label>
+                `,
+                )
+                .join('')}
+            </div>
+          </div>
+        </div>
+      </div>
+      <div class="modal-footer">
+        <button type="button" class="btn" id="md-cancel">Cancel</button>
+        <button type="button" class="btn btn-primary" id="md-save" ${busy ? 'disabled' : ''}>${busy ? 'Moving...' : 'Move Card'}</button>
+      </div>
+    `;
+
+    cardEl.querySelector('#md-close')?.addEventListener('click', close);
+    cardEl.querySelector('#md-cancel')?.addEventListener('click', close);
+
+    cardEl.querySelector<HTMLSelectElement>('#md-topo')?.addEventListener('change', (ev) => {
+      state.topoId = (ev.target as HTMLSelectElement).value;
+      const nextSec = taxonomy.topography.find((t) => t.id === state.topoId);
+      if (state.subtopic && !(nextSec?.subtopics ?? []).includes(state.subtopic)) {
+        state.subtopic = '';
+      }
+      render();
+    });
+
+    cardEl.querySelector<HTMLSelectElement>('#md-sub')?.addEventListener('change', (ev) => {
+      state.subtopic = (ev.target as HTMLSelectElement).value;
+    });
+
+    cardEl.querySelectorAll<HTMLInputElement>('[data-md-blok]').forEach((cb) => {
+      cb.addEventListener('change', () => {
+        const bid = cb.dataset.mdBlok as UnsoedBlokId;
+        if (cb.checked) state.bloks.add(bid);
+        else state.bloks.delete(bid);
+      });
+    });
+
+    cardEl.querySelector('#md-save')?.addEventListener('click', async () => {
+      if (busy) return;
+      const topoTitle = taxonomy.topography.find((t) => t.id === state.topoId)?.title ?? state.topoId;
+      const subVal = cardEl.querySelector<HTMLSelectElement>('#md-sub')?.value ?? state.subtopic;
+      const ancestry = subVal ? [state.topoId, topoTitle, subVal] : [state.topoId, topoTitle];
+
+      busy = true;
+      const saveBtn = cardEl.querySelector<HTMLButtonElement>('#md-save');
+      if (saveBtn) {
+        saveBtn.disabled = true;
+        saveBtn.textContent = 'Moving...';
+      }
+      try {
+        await onMove({
+          topographyNodeId: state.topoId,
+          topographyAncestry: ancestry,
+          unsoedBlokIds: Array.from(state.bloks),
+        });
+        busy = false;
+        close();
+      } catch (err) {
+        busy = false;
+        if (saveBtn && saveBtn.isConnected) {
+          saveBtn.disabled = false;
+          saveBtn.textContent = 'Move Card';
+        }
+        showToast(err instanceof Error ? err.message : 'Failed to move deck.');
+      }
+    });
+
+    releaseFocus?.();
+    releaseFocus = trapFocus(cardEl);
+  };
+
+  const close = () => {
+    if (busy) return;
+    releaseFocus?.();
+    backdrop.remove();
+    onClose();
   };
 
   backdrop.addEventListener('click', (e) => {

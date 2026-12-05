@@ -68,8 +68,9 @@ export function attachKeyboardShortcuts(handlers: ShortcutHandlers): () => void 
     }
 
     const gradeMap: Record<string, MasteryBox> = {
-      ArrowLeft: 1,
+      ArrowUp: 1,
       '1': 1,
+      ArrowLeft: 2,
       ArrowDown: 2,
       '2': 2,
       ArrowRight: 3,

@@ -7,7 +7,6 @@ import type {
   Card,
   CatalogAxis,
   DafstrukDataset,
-  DafstrukEntry,
   FilterState,
   MasteryBox,
   MountConfig,
@@ -44,21 +43,42 @@ import {
   setMountConfig,
 } from './core/assetResolver';
 import { showToast, slugify } from './core/dom';
+import {
+  deleteCardFromRepoStorage,
+  getSessionPasscode,
+  saveCardToRepoStorage,
+  setSessionPasscode,
+  tryFetchRepoCards,
+  verifyRepoPasscode,
+} from './core/repoStorage';
 import { renderTopDashboard } from './ui/TopDashboard';
 import { renderBookShelfCatalog } from './ui/BookShelfCatalog';
-import { nudgeFlipButton, renderStudyStage } from './ui/StudyStage';
+import { nudgeFlipHint, renderStudyStage } from './ui/StudyStage';
 import {
   openCardEditorModal,
   openDeleteConfirmModal,
   openExportModal,
+  openMoveDeckModal,
+  openPasscodeModal,
   openResetModal,
+  type CardModalOptions,
   type ExportQuery,
   type ResolvedExportSelection,
 } from './ui/Modals';
 import { openDafstrukExplorerModal } from './ui/DafstrukExplorer';
 import { openProgressSyncModal } from './ui/ProgressSyncModal';
 
-const DATASET_VERSION = '2026.2';
+const DATASET_VERSION = '2026.3';
+
+const BOX_NAMES: Record<MasteryBox, string> = {
+  1: 'Unseen (Box 1)',
+  2: 'Partial (Box 2)',
+  3: 'Mastered (Box 3)',
+};
+
+function isRepoStoredCustomCard(card: Card): boolean {
+  return card.origin === 'custom' && !card.id.startsWith('DAF-');
+}
 
 class JamesAnatomyApp {
   private root: HTMLElement;
@@ -116,10 +136,11 @@ class JamesAnatomyApp {
       // Fallback to local /assets/plates/
     }
 
-    const [storedVer, dbCards, dbTax] = await Promise.all([
+    const [storedVer, dbCards, dbTax, remoteRepoCards] = await Promise.all([
       getMeta<string>('datasetVersion'),
       getAllCardsFromDb(),
       getTaxonomyFromDb(),
+      tryFetchRepoCards(),
     ]);
 
     if (dbCards.length > 0 && dbTax && storedVer === DATASET_VERSION) {
@@ -145,8 +166,13 @@ class JamesAnatomyApp {
           leitner: prev.leitner,
           deletedAt: prev.deletedAt,
           isModified: prev.isModified,
+          topographyNodeId: prev.isModified ? prev.topographyNodeId : sc.topographyNodeId,
+          topographyAncestry: prev.isModified ? prev.topographyAncestry : sc.topographyAncestry,
+          unsoedBlokIds: prev.isModified ? prev.unsoedBlokIds : sc.unsoedBlokIds,
+          tags: prev.isModified ? prev.tags : sc.tags,
           back: prev.isModified ? prev.back : sc.back,
           front: prev.isModified ? prev.front : sc.front,
+          updatedAt: prev.isModified ? prev.updatedAt : sc.updatedAt,
         };
       });
       for (const prev of dbCards) {
@@ -162,6 +188,40 @@ class JamesAnatomyApp {
         saveTaxonomyToDb(seededTax),
         setMeta('datasetVersion', DATASET_VERSION),
       ]);
+    }
+
+    // Reconcile remote GitHub storage repo cards as source of truth when online
+    if (remoteRepoCards !== null) {
+      const prevById = new Map(this.cards.map((c) => [c.id, c]));
+      const remoteIds = new Set(remoteRepoCards.map((c) => c.id));
+      const changed: Card[] = [];
+
+      // Keep built-in + DAF cards + synced remote repo custom cards
+      const baseCards = this.cards.filter((c) => !isRepoStoredCustomCard(c) || remoteIds.has(c.id));
+      const staleIds = this.cards
+        .filter((c) => isRepoStoredCustomCard(c) && !remoteIds.has(c.id))
+        .map((c) => c.id);
+
+      for (const sid of staleIds) {
+        await deleteCardFromDb(sid).catch(() => {});
+      }
+
+      for (const rc of remoteRepoCards) {
+        const existing = prevById.get(rc.id);
+        const mergedCard: Card = existing
+          ? {
+              ...rc,
+              leitner: existing.leitner,
+              deletedAt: existing.deletedAt,
+            }
+          : rc;
+        const idx = baseCards.findIndex((c) => c.id === rc.id);
+        if (idx >= 0) baseCards[idx] = mergedCard;
+        else baseCards.push(mergedCard);
+        changed.push(mergedCard);
+      }
+
+      this.cards = baseCards;
     }
 
     void this.ensureDafstrukLoaded().catch(() => {});
@@ -189,7 +249,7 @@ class JamesAnatomyApp {
       onCloseOverlay: () => {
         this.closeOverlayFn?.();
       },
-      onBlockedGrade: () => nudgeFlipButton(),
+      onBlockedGrade: () => nudgeFlipHint(),
     });
 
     this.rebuildQueue();
@@ -231,6 +291,34 @@ class JamesAnatomyApp {
     this.prefetchNext();
   }
 
+  private syncQueueAfterCardUpdate(updatedCard: Card, keepFace = true): boolean {
+    const stillMatches = filterCards([updatedCard], this.filter).length > 0;
+    const prevIdx = this.queue.indexOf(updatedCard.id);
+
+    if (stillMatches) {
+      if (prevIdx >= 0) {
+        this.queueIndex = prevIdx;
+        if (!keepFace) this.resetCardViewState();
+      } else {
+        this.queue.splice(Math.min(this.queueIndex, this.queue.length), 0, updatedCard.id);
+        this.queueIndex = this.queue.indexOf(updatedCard.id);
+        this.resetCardViewState();
+      }
+      this.prefetchNext();
+      return true;
+    }
+
+    if (prevIdx >= 0) {
+      this.queue.splice(prevIdx, 1);
+      if (this.queueIndex >= this.queue.length) {
+        this.queueIndex = Math.max(0, this.queue.length - 1);
+      }
+    }
+    this.resetCardViewState();
+    this.prefetchNext();
+    return false;
+  }
+
   private resetCardViewState(): void {
     this.face = 'front';
     this.imageIndex = 0;
@@ -256,13 +344,13 @@ class JamesAnatomyApp {
     this.render();
   }
 
-  private async gradeCurrentCard(box: MasteryBox): Promise<void> {
+  private async gradeCurrentCard(box: MasteryBox, fromGesture = false): Promise<void> {
     const now = Date.now();
     if (now - this.lastGradedTs < 150) return;
     this.lastGradedTs = now;
 
     const card = this.getCurrentCard();
-    if (!card || this.face !== 'back') return;
+    if (!card || (!fromGesture && this.face !== 'back')) return;
 
     this.undoStack.push({
       cardId: card.id,
@@ -304,7 +392,11 @@ class JamesAnatomyApp {
 
   private async manualMoveCurrentCard(box: MasteryBox): Promise<void> {
     const card = this.getCurrentCard();
-    if (!card || card.leitner.box === box) return;
+    if (!card) return;
+    if (card.leitner.box === box) {
+      showToast(`Already in ${BOX_NAMES[box]}.`);
+      return;
+    }
     const now = Date.now();
 
     this.undoStack.push({
@@ -320,6 +412,9 @@ class JamesAnatomyApp {
     card.leitner = manualMoveLeitner(card.leitner, box, now);
     card.updatedAt = now;
     await saveCardToDb(card);
+
+    const stillInQueue = this.syncQueueAfterCardUpdate(card, true);
+    showToast(stillInQueue ? `Moved to ${BOX_NAMES[box]}.` : `Moved to ${BOX_NAMES[box]} (removed from filter).`);
     this.render();
   }
 
@@ -341,6 +436,7 @@ class JamesAnatomyApp {
     this.panX = 0;
     this.panY = 0;
     this.mobilePeeking = false;
+    showToast('Undid last action.');
     this.render();
   }
 
@@ -352,56 +448,206 @@ class JamesAnatomyApp {
     this.closeOverlayFn = close;
   }
 
-  private openAddOrEditModal(card?: Card, defaultTopo?: string, defaultBlok?: UnsoedBlokId): void {
+  private withPasscode(purpose: string, onAuthorized: (passcode: string) => void): void {
+    const cached = getSessionPasscode();
+    if (cached) {
+      onAuthorized(cached);
+      return;
+    }
     this.openOverlay((onClose) =>
-      openCardEditorModal({
-        mode: card ? 'edit' : 'create',
-        card,
-        taxonomy: this.taxonomy,
-        defaultTopographyId: defaultTopo,
-        defaultBlokId: defaultBlok,
-        onSave: async (saved) => {
-          const idx = this.cards.findIndex((c) => c.id === saved.id);
-          if (idx >= 0) {
-            this.cards[idx] = saved;
-          } else {
-            this.cards.push(saved);
-          }
-          await saveCardToDb(saved);
-          this.rebuildQueue(this.view === 'study' ? saved.id : undefined);
-          showToast(card ? `Updated ${saved.id}.` : `Added ${saved.id}.`);
-          this.render();
+      openPasscodeModal(
+        async (code) => {
+          const ok = await verifyRepoPasscode(code);
+          if (ok) setSessionPasscode(code);
+          return ok;
         },
+        (code) => onAuthorized(code),
         onClose,
-      }),
+        purpose,
+      ),
     );
   }
 
-  private openDeleteModal(card: Card): void {
-    this.openOverlay((onClose) =>
-      openDeleteConfirmModal(
-        card,
-        async () => {
-          await deleteCardFromDb(card.id);
-          for (const img of card.front.images) {
-            if (img.storageType === 'blob') {
-              revokeCachedUrl(img.assetId);
-              await deleteImageBlob(img.assetId).catch(() => {});
+  private openAddOrEditModal(
+    card?: Card,
+    defaultTopo?: string,
+    defaultBlok?: UnsoedBlokId,
+    prefill?: CardModalOptions['prefill'],
+  ): void {
+    const launchEditor = (passcode?: string) => {
+      this.openOverlay((onClose) =>
+        openCardEditorModal({
+          mode: card ? 'edit' : 'create',
+          card,
+          taxonomy: this.taxonomy,
+          defaultTopographyId: defaultTopo,
+          defaultBlokId: defaultBlok,
+          prefill,
+          onSave: async (saved, pendingBlobs) => {
+            let finalCard = saved;
+            const needsRepoWrite = !card || isRepoStoredCustomCard(saved);
+            if (needsRepoWrite) {
+              const code = passcode || getSessionPasscode();
+              if (!code) {
+                throw new Error('Passcode required to write card to repo storage.');
+              }
+              finalCard = await saveCardToRepoStorage(saved, pendingBlobs, code);
             }
-          }
-          this.cards = this.cards.filter((c) => c.id !== card.id);
-          this.undoStack.removeCardSnapshots(card.id);
-          this.queue = this.queue.filter((id) => id !== card.id);
-          if (this.queueIndex >= this.queue.length) {
-            this.queueIndex = Math.max(0, this.queue.length - 1);
-          }
-          this.resetCardViewState();
-          showToast(`Deleted ${card.id}.`);
-          this.render();
-        },
-        onClose,
-      ),
-    );
+
+            const idx = this.cards.findIndex((c) => c.id === finalCard.id);
+            if (idx >= 0) {
+              this.cards[idx] = finalCard;
+            } else {
+              this.cards.push(finalCard);
+            }
+            if (!needsRepoWrite) {
+              await saveCardToDb(finalCard);
+            }
+
+            if (this.view === 'study') {
+              const stayed = this.syncQueueAfterCardUpdate(finalCard, true);
+              showToast(
+                card
+                  ? stayed
+                    ? `Updated ${finalCard.id}.`
+                    : `Updated ${finalCard.id} (moved out of filter).`
+                  : `Saved ${finalCard.id} to repo storage.`,
+              );
+            } else {
+              this.rebuildQueue();
+              showToast(card ? `Updated ${finalCard.id}.` : `Saved ${finalCard.id} to repo storage.`);
+            }
+            this.render();
+          },
+          onClose,
+        }),
+      );
+    };
+
+    if (!card || isRepoStoredCustomCard(card)) {
+      this.withPasscode(
+        card ? 'update this repo card' : 'add new cards to repo storage',
+        (code) => launchEditor(code),
+      );
+      return;
+    }
+
+    launchEditor();
+  }
+
+  private openMoveDeckForCard(card: Card): void {
+    const launchMove = (passcode?: string) => {
+      this.openOverlay((onClose) =>
+        openMoveDeckModal(
+          card,
+          this.taxonomy,
+          async (patch) => {
+            const now = Date.now();
+            const topoTitle =
+              this.taxonomy.topography.find((t) => t.id === patch.topographyNodeId)?.title ??
+              patch.topographyNodeId;
+            const preservedOriginTag = isRepoStoredCustomCard(card) ? ['origin::custom'] : [];
+            const nextTags = [
+              `topografi::${slugify(topoTitle)}`,
+              ...patch.unsoedBlokIds.map((b) => `blok::${b.replace('blok_', '').replace('_', '.')}`),
+              ...preservedOriginTag,
+            ];
+
+            let updated: Card = {
+              ...card,
+              isModified: true,
+              topographyNodeId: patch.topographyNodeId,
+              topographyAncestry: patch.topographyAncestry,
+              unsoedBlokIds: patch.unsoedBlokIds,
+              tags: nextTags,
+              updatedAt: now,
+            };
+
+            if (isRepoStoredCustomCard(updated)) {
+              const code = passcode || getSessionPasscode();
+              if (!code) throw new Error('Passcode required to update repo card.');
+              updated = await saveCardToRepoStorage(updated, new Map(), code);
+            }
+
+            const idx = this.cards.findIndex((c) => c.id === updated.id);
+            if (idx >= 0) this.cards[idx] = updated;
+            if (!isRepoStoredCustomCard(updated)) {
+              await saveCardToDb(updated);
+            }
+
+            const secCode =
+              this.taxonomy.topography.find((t) => t.id === updated.topographyNodeId)?.code ??
+              updated.topographyNodeId;
+            if (this.view === 'study') {
+              const stayed = this.syncQueueAfterCardUpdate(updated, true);
+              showToast(
+                stayed
+                  ? `Moved ${updated.id} → ${secCode}.`
+                  : `Moved ${updated.id} → ${secCode} (next card loaded).`,
+              );
+            } else {
+              this.rebuildQueue();
+              showToast(`Moved ${updated.id} → ${secCode}.`);
+            }
+            this.render();
+          },
+          onClose,
+        ),
+      );
+    };
+
+    if (isRepoStoredCustomCard(card)) {
+      this.withPasscode('move this repo card to another deck', (code) => launchMove(code));
+      return;
+    }
+
+    launchMove();
+  }
+
+  private openDeleteModal(card: Card): void {
+    const launchDelete = (passcode?: string) => {
+      this.openOverlay((onClose) =>
+        openDeleteConfirmModal(
+          card,
+          async () => {
+            if (isRepoStoredCustomCard(card)) {
+              const code = passcode || getSessionPasscode();
+              if (!code) throw new Error('Passcode required to delete repo card.');
+              await deleteCardFromRepoStorage(card.id, code);
+            }
+
+            await deleteCardFromDb(card.id);
+            for (const img of card.front.images) {
+              if (img.storageType === 'blob') {
+                revokeCachedUrl(img.assetId);
+                await deleteImageBlob(img.assetId).catch(() => {});
+              }
+            }
+            this.cards = this.cards.filter((c) => c.id !== card.id);
+            this.undoStack.removeCardSnapshots(card.id);
+            this.queue = this.queue.filter((id) => id !== card.id);
+            if (this.queueIndex >= this.queue.length) {
+              this.queueIndex = Math.max(0, this.queue.length - 1);
+            }
+            this.resetCardViewState();
+            showToast(
+              isRepoStoredCustomCard(card)
+                ? `Deleted ${card.id} from repo & deck.`
+                : `Deleted ${card.id}.`,
+            );
+            this.render();
+          },
+          onClose,
+        ),
+      );
+    };
+
+    if (isRepoStoredCustomCard(card)) {
+      this.withPasscode('delete this card from repo storage', (code) => launchDelete(code));
+      return;
+    }
+
+    launchDelete();
   }
 
   private openResetProgressModal(): void {
@@ -634,6 +880,23 @@ class JamesAnatomyApp {
     );
   }
 
+  private inferTopoForBlok(blokId: UnsoedBlokId): string {
+    switch (blokId) {
+      case 'blok_1_3':
+        return 'sec_01';
+      case 'blok_2_1':
+        return 'sec_03';
+      case 'blok_2_2':
+        return 'sec_04';
+      case 'blok_2_3':
+        return 'sec_05';
+      case 'blok_1_4':
+        return 'sec_06';
+      default:
+        return 'sec_01';
+    }
+  }
+
   private async openDafstrukModal(initialBlokId?: UnsoedBlokId): Promise<void> {
     try {
       const ds = await this.ensureDafstrukLoaded();
@@ -654,97 +917,29 @@ class JamesAnatomyApp {
             this.rebuildQueue(cardId);
             this.render();
           },
-          onPromoteEntryToCard: (blokId, entry) => {
-            void this.promoteDafstrukEntries(blokId, [entry]);
-          },
-          onBatchPromoteBlokOnly: async (blokId, entries) => {
-            await this.promoteDafstrukEntries(blokId, entries);
+          onCreateCardFromEntry: (blokId, entry) => {
+            const topoId = this.inferTopoForBlok(blokId);
+            const prefill = entry
+              ? {
+                  titleTa2: entry.ta2Latin || entry.struktur,
+                  titleEn: entry.ta2English || entry.struktur,
+                  comment: [
+                    entry.praktikum,
+                    entry.topik,
+                    entry.stase ? `Station ${entry.stase}` : null,
+                    entry.correctionNote,
+                  ]
+                    .filter(Boolean)
+                    .join(' · '),
+                }
+              : undefined;
+            this.openAddOrEditModal(undefined, topoId, blokId, prefill);
           },
           onClose,
         }),
       );
     } catch (err) {
       showToast(err instanceof Error ? err.message : 'Failed to open Dafstruk.');
-    }
-  }
-
-  private inferTopoForBlok(blokId: UnsoedBlokId): string {
-    switch (blokId) {
-      case 'blok_1_3':
-        return 'sec_01';
-      case 'blok_2_1':
-        return 'sec_03';
-      case 'blok_2_2':
-        return 'sec_04';
-      case 'blok_2_3':
-        return 'sec_05';
-      case 'blok_1_4':
-        return 'sec_06';
-      default:
-        return 'sec_01';
-    }
-  }
-
-  private async promoteDafstrukEntries(blokId: UnsoedBlokId, entries: DafstrukEntry[]): Promise<void> {
-    const now = Date.now();
-    const created: Card[] = [];
-    const existingIds = new Set(this.cards.map((c) => c.id));
-
-    for (const e of entries) {
-      const id = `DAF-${e.id}`;
-      if (existingIds.has(id)) continue;
-      const ta2Title = e.ta2Latin || e.struktur;
-      const topoId = this.inferTopoForBlok(blokId);
-      const topoTitle = this.taxonomy.topography.find((t) => t.id === topoId)?.title ?? topoId;
-
-      const card: Card = {
-        id,
-        origin: 'custom',
-        isModified: false,
-        deletedAt: null,
-        topographyNodeId: topoId,
-        topographyAncestry: [topoId, topoTitle, e.praktikum ?? ''],
-        unsoedBlokIds: [blokId],
-        coverageStatus: 'DAFSTRUK_ONLY',
-        tags: [
-          'origin::dafstruk_complementary',
-          `blok::${blokId.replace('blok_', '').replace('_', '.')}`,
-        ],
-        front: {
-          images: [],
-          textPrompt: `${ta2Title}${e.topik ? ` — ${e.topik}` : ''}`,
-        },
-        back: {
-          titleSourceEn: e.struktur,
-          titleTa2Converted: ta2Title,
-          titleTa2Id: e.ta2Id,
-          labelAnswers: [
-            {
-              key: '1',
-              sourceTextEn: e.struktur,
-              ta2LatinDisplay: ta2Title,
-              ta2Id: e.ta2Id,
-              reviewStatus: e.ta2Id ? 'VERIFIED' : 'FLAGGED_NON_TA2',
-            },
-          ],
-          structuredAttributes: null,
-          commentBlock: `${e.praktikum ?? ''} · Station ${e.stase ?? '-'}${e.correctionNote ? ` · ${e.correctionNote}` : ''}`,
-          clinicalBlock: null,
-        },
-        leitner: createInitialLeitner(),
-        createdAt: now,
-        updatedAt: now,
-      };
-      this.cards.push(card);
-      created.push(card);
-      existingIds.add(id);
-    }
-
-    if (created.length > 0) {
-      await saveManyCardsToDb(created);
-      this.rebuildQueue();
-      showToast(`Added ${created.length} Dafstruk TA2 cards.`);
-      this.render();
     }
   }
 
@@ -881,9 +1076,10 @@ class JamesAnatomyApp {
           this.render();
         },
         onFlip: () => this.flipCard(),
-        onGrade: (box) => void this.gradeCurrentCard(box),
+        onGrade: (box, fromGesture) => void this.gradeCurrentCard(box, fromGesture),
         onManualMove: (box) => void this.manualMoveCurrentCard(box),
         onUndo: () => void this.undoLastAction(),
+        onMoveDeck: (c) => this.openMoveDeckForCard(c),
         onEditCard: (c) => this.openAddOrEditModal(c),
         onDeleteCard: (c) => this.openDeleteModal(c),
         onResetFilters: () => {

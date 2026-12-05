@@ -3,11 +3,11 @@ dist/
 dist-mounted/
 .env
 .env.local
+.local-repo-sim/
 .DS_Store
 *.log
+.vercel
 
 # Plates live locally for offline dev/preview, and are mounted via
-# 3 separate GitHub asset repos (each < 150 files, respecting <= 500 files/repo)
+# 4 separate GitHub asset repos (each < 150 files, respecting <= 500 files/repo)
 public/assets/plates/
-
-.vercel

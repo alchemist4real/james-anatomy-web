@@ -2,6 +2,7 @@ node_modules
 dist
 dist-mounted
 public/assets/plates
+.local-repo-sim
 .env
 .env.local
 .git

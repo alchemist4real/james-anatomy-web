@@ -475,12 +475,12 @@
   text-align: center;
 }
 
-/* Dafstruk Complementary Explorer Table */
+/* Dafstruk Complementary Glossary & Related Cards */
 .daf-explorer-toolbar {
   display: flex;
   flex-direction: column;
   gap: 10px;
-  margin-bottom: 14px;
+  margin-bottom: 12px;
 }
 
 .daf-toolbar-line {
@@ -518,53 +518,143 @@
   flex-shrink: 0;
 }
 
-.daf-toolbar-line-2 #daf-batch-promote {
+.glossary-layout {
+  display: grid;
+  grid-template-columns: 1.15fr 0.85fr;
+  gap: 14px;
+  height: min(56dvh, 520px);
+  min-height: 320px;
+  position: relative;
+}
+
+.glossary-list-pane {
+  border: 1px solid var(--border);
+  border-radius: var(--radius-md);
+  background: var(--cream-bright);
+  overflow-y: auto;
+  overflow-x: hidden;
+  -webkit-overflow-scrolling: touch;
+  padding: 8px;
+}
+
+.glossary-group-hdr {
+  position: sticky;
+  top: -8px;
+  z-index: 2;
+  background: var(--cream);
+  color: var(--crimson);
+  font-size: 11px;
+  font-weight: 700;
+  letter-spacing: 0.06em;
+  text-transform: uppercase;
+  padding: 7px 12px;
+  border-radius: var(--radius-sm);
+  margin: 4px 0 6px;
+  border: 1px solid var(--border-crimson);
+}
+
+.glossary-item {
+  width: 100%;
+  text-align: left;
+  border: 1px solid transparent;
+  background: transparent;
+  color: var(--ink);
+  border-radius: var(--radius-sm);
+  padding: 9px 12px;
+  display: flex;
+  align-items: flex-start;
+  justify-content: space-between;
+  gap: 10px;
+  border-bottom: 1px solid var(--border);
+  transition: background-color 120ms ease, border-color 120ms ease;
+}
+
+.glossary-item:hover {
+  background: rgba(252, 240, 214, 0.55);
+}
+
+.glossary-item.active {
+  background: var(--cream);
+  border-color: var(--crimson);
+}
+
+.glossary-term-ta2 {
+  font-size: 14px;
+  font-weight: 700;
+  color: var(--ink);
+  line-height: 1.3;
+  word-break: break-word;
+}
+
+.glossary-term-orig {
+  font-size: 11.5px;
+  color: var(--ink-muted);
+  margin-top: 2px;
+  word-break: break-word;
+}
+
+.glossary-detail-pane {
+  border: 1px solid var(--border);
+  border-radius: var(--radius-md);
+  background: var(--cream);
+  overflow-y: auto;
+  overflow-x: hidden;
+  -webkit-overflow-scrolling: touch;
+  padding: 14px;
+  display: flex;
+  flex-direction: column;
+  gap: 12px;
+}
+
+.related-card-item {
+  display: flex;
+  gap: 10px;
+  align-items: center;
+  padding: 9px;
+  border-radius: var(--radius-sm);
+  background: var(--cream-bright);
+  border: 1px solid var(--border);
+}
+
+.related-card-thumb {
+  width: 56px;
+  height: 76px;
+  object-fit: cover;
+  border-radius: 6px;
+  border: 1px solid var(--border);
+  background: var(--cream-plate);
   flex-shrink: 0;
 }
 
-@media (max-width: 720px) {
+.glossary-mobile-back {
+  display: none;
+}
+
+@media (max-width: 820px) {
   .daf-toolbar-line {
     grid-template-columns: 1fr;
   }
-}
 
-.daf-table-wrap {
-  border: 1px solid var(--border);
-  border-radius: var(--radius-sm);
-  overflow: auto;
-  -webkit-overflow-scrolling: touch;
-  max-height: 55dvh;
-  background: var(--cream-bright);
-}
+  .glossary-layout {
+    grid-template-columns: 1fr;
+    height: min(56dvh, 480px);
+  }
 
-.daf-table {
-  width: 100%;
-  border-collapse: collapse;
-  font-size: 12.5px;
-}
+  .glossary-detail-pane {
+    display: none;
+  }
 
-.daf-table th,
-.daf-table td {
-  padding: 10px 12px;
-  border-bottom: 1px solid var(--border);
-  text-align: left;
-  vertical-align: top;
-}
+  .glossary-layout.detail-open .glossary-detail-pane {
+    display: flex;
+    position: absolute;
+    inset: 0;
+    z-index: 6;
+  }
 
-.daf-table tbody tr:hover {
-  background: rgba(252, 240, 214, 0.45);
-}
-
-.daf-table th {
-  position: sticky;
-  top: 0;
-  background: var(--cream);
-  font-size: 10.5px;
-  font-weight: 700;
-  text-transform: uppercase;
-  letter-spacing: 0.06em;
-  color: var(--ink-muted);
-  z-index: 2;
+  .glossary-layout.detail-open .glossary-mobile-back {
+    display: inline-flex;
+    align-self: flex-start;
+  }
 }
 
 @media (max-width: 1023px) and (min-width: 640px) {
