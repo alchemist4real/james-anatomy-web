@@ -472,7 +472,7 @@ export function renderBookShelfCatalog(container: HTMLElement, props: BookShelfP
       </section>
 
       <footer class="catalog-footer">
-        Envisioned by James · Crafted by alchemist4real
+        Born from the vision of James — architected &amp; crafted with precision by alchemist4real
       </footer>
     </main>
   `;
