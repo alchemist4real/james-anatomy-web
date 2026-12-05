@@ -2,6 +2,7 @@ import type {
   FlipDisplayMode,
   FontFamilyId,
   FontScaleId,
+  IoRevealMode,
   StudyCardMode,
   ThemePaletteId,
   UserPreferences,
@@ -11,6 +12,7 @@ import {
   DEFAULT_PREFERENCES,
   FLIP_MODE_OPTIONS,
   FONT_OPTIONS,
+  IO_REVEAL_OPTIONS,
   PALETTE_OPTIONS,
   SCALE_OPTIONS,
   STUDY_MODE_OPTIONS,
@@ -51,6 +53,17 @@ const SCALE_VISUALS: Record<FontScaleId, { label: string; px: number }> = {
 const FLIP_LABELS: Record<FlipDisplayMode, string> = {
   'side-by-side': 'Side-by-Side Split',
   'single-side': 'Single-Side Physical Card',
+};
+
+const STUDY_MODE_VISUALS: Record<StudyCardMode, { label: string; hint: string }> = {
+  image_occlusion: {
+    label: 'Image Occlusion',
+    hint: 'Per-label occlusion masks HA-G1 / HO-G1',
+  },
+  basic: {
+    label: 'Basic Card',
+    hint: 'Whole card Front -> Back',
+  },
 };
 
 function ensurePreferencesModalStyles(): void {
@@ -364,11 +377,35 @@ export function openPreferencesModal(opts: PreferencesModalOptions): () => void 
           <div class="ja-flip-grid" role="radiogroup" aria-label="Study Question Mode">
             ${STUDY_MODE_OPTIONS.map((m) => {
               const active = (current.studyMode ?? 'image_occlusion') === m.id;
+              const vis = STUDY_MODE_VISUALS[m.id] ?? m;
               return `
                 <button
                   type="button"
                   class="ja-flip-card ${active ? 'active' : ''}"
                   data-pref-study-mode="${escapeHtml(m.id)}"
+                  aria-pressed="${active}"
+                >
+                  <span style="min-width:0;">
+                    <span style="display:block;font-size:12px;font-weight:700;color:var(--ink);">${escapeHtml(vis.label)}</span>
+                    <span style="display:block;font-size:10.5px;color:var(--ink-muted);">${escapeHtml(vis.hint)}</span>
+                  </span>
+                </button>
+              `;
+            }).join('')}
+          </div>
+        </div>
+
+        <div>
+          <span class="ja-pref-section-lbl">IO Occlusion Mode</span>
+          <div class="ja-flip-grid" role="radiogroup" aria-label="IO Occlusion Mode">
+            ${IO_REVEAL_OPTIONS.map((m) => {
+              const active = (current.ioRevealMode ?? 'hide_all_guess_one') === m.id;
+              return `
+                <button
+                  type="button"
+                  class="ja-flip-card ${active ? 'active' : ''}"
+                  data-pref-io-reveal="${escapeHtml(m.id)}"
+                  aria-pressed="${active}"
                 >
                   <span style="min-width:0;">
                     <span style="display:block;font-size:12px;font-weight:700;color:var(--ink);">${escapeHtml(m.label)}</span>
@@ -403,10 +440,14 @@ export function openPreferencesModal(opts: PreferencesModalOptions): () => void 
       btn.classList.toggle('active', btn.dataset.prefFlip === current.flipMode);
     });
     cardEl.querySelectorAll<HTMLButtonElement>('[data-pref-study-mode]').forEach((btn) => {
-      btn.classList.toggle(
-        'active',
-        btn.dataset.prefStudyMode === (current.studyMode ?? 'image_occlusion'),
-      );
+      const on = btn.dataset.prefStudyMode === (current.studyMode ?? 'image_occlusion');
+      btn.classList.toggle('active', on);
+      btn.setAttribute('aria-pressed', String(on));
+    });
+    cardEl.querySelectorAll<HTMLButtonElement>('[data-pref-io-reveal]').forEach((btn) => {
+      const on = btn.dataset.prefIoReveal === (current.ioRevealMode ?? 'hide_all_guess_one');
+      btn.classList.toggle('active', on);
+      btn.setAttribute('aria-pressed', String(on));
     });
 
     const previewEl = cardEl.querySelector<HTMLElement>('#pref-preview-sample');
@@ -456,6 +497,12 @@ export function openPreferencesModal(opts: PreferencesModalOptions): () => void 
   cardEl.querySelectorAll<HTMLButtonElement>('[data-pref-study-mode]').forEach((btn) => {
     btn.addEventListener('click', () => {
       applyPatch({ studyMode: btn.dataset.prefStudyMode as StudyCardMode });
+    });
+  });
+
+  cardEl.querySelectorAll<HTMLButtonElement>('[data-pref-io-reveal]').forEach((btn) => {
+    btn.addEventListener('click', () => {
+      applyPatch({ ioRevealMode: btn.dataset.prefIoReveal as IoRevealMode });
     });
   });
 

@@ -2,10 +2,13 @@ import type {
   Card,
   CardImageRef,
   DafstrukDataset,
+  IoRevealMode,
   LabelAnswer,
+  OcclusionMask,
   TaxonomyData,
   UnsoedBlokId,
 } from '../types';
+import { openMaskEditorModal } from './MaskEditorModal';
 import { escapeHtml, showToast, slugify, trapFocus } from '../core/dom';
 import { createInitialLeitner } from '../core/leitner';
 import { compressImageToWebP } from '../storage/db';
@@ -149,6 +152,8 @@ export function openCardEditorModal(opts: CardModalOptions): () => void {
   const pendingBlobs = new Map<string, Blob>();
   let isSaving = false;
   let workingImages: CardImageRef[] = existing ? structuredClone(existing.front.images) : [];
+  let workingMasks: OcclusionMask[] = existing?.occlusionMasks ? structuredClone(existing.occlusionMasks) : [];
+  let workingIoRevealMode: IoRevealMode = existing?.ioRevealMode ?? 'hide_all_guess_one';
   let labels: LabelAnswer[] = existing
     ? structuredClone(existing.back.labelAnswers)
     : [{ key: '1', sourceTextEn: '', ta2LatinDisplay: '', ta2Id: null, reviewStatus: 'VERIFIED' }];
@@ -262,7 +267,14 @@ export function openCardEditorModal(opts: CardModalOptions): () => void {
 
           <div class="form-field">
             <label for="ce-img-upload">Upload Images (Auto WebP &le; 1600px)</label>
-            <input id="ce-img-upload" type="file" accept="image/*" multiple />
+            <div style="display:flex;gap:8px;flex-wrap:wrap;align-items:center;">
+              <input id="ce-img-upload" type="file" accept="image/*" multiple style="flex:1;min-width:180px;" />
+              ${
+                workingImages.length > 0
+                  ? `<button type="button" class="btn ja-btn-sm" id="ce-edit-io-masks">Edit IO Masks (${workingMasks.length})</button>`
+                  : ''
+              }
+            </div>
             <div style="margin-top:6px;display:flex;gap:6px;flex-wrap:wrap;">
               ${
                 workingImages.length > 0
@@ -346,6 +358,45 @@ export function openCardEditorModal(opts: CardModalOptions): () => void {
 
     cardEl.querySelector('#ce-close')?.addEventListener('click', close);
     cardEl.querySelector('#ce-cancel')?.addEventListener('click', close);
+
+    cardEl.querySelector('#ce-edit-io-masks')?.addEventListener('click', () => {
+      syncInputsToMemory();
+      const tempCard: Card = {
+        id: existing?.id ?? `TEMP-${Date.now()}`,
+        origin: existing?.origin ?? (saveTarget === 'private' ? 'private' : 'custom'),
+        isModified: true,
+        deletedAt: null,
+        topographyNodeId: formState.topoId,
+        topographyAncestry: [formState.topoId],
+        unsoedBlokIds: Array.from(formState.selectedBloks),
+        tags: [],
+        front: { images: workingImages },
+        back: {
+          titleSourceEn: formState.titleEn || formState.titleTa2 || 'Untitled',
+          titleTa2Converted: formState.titleTa2 || formState.titleEn || 'Untitled',
+          labelAnswers: labels,
+          structuredAttributes: null,
+          commentBlock: formState.comment || null,
+          clinicalBlock: formState.clinical || null,
+        },
+        occlusionMasks: workingMasks,
+        ioRevealMode: workingIoRevealMode,
+        leitner: existing?.leitner ?? createInitialLeitner(),
+        createdAt: existing?.createdAt ?? Date.now(),
+        updatedAt: Date.now(),
+      };
+      openMaskEditorModal({
+        card: tempCard,
+        initialMasks: workingMasks,
+        initialIoRevealMode: workingIoRevealMode,
+        onSave: (res) => {
+          workingMasks = res.masks;
+          workingIoRevealMode = res.ioRevealMode;
+          render();
+        },
+        onClose: () => {},
+      });
+    });
 
     cardEl.querySelector('#ce-add-lbl')?.addEventListener('click', () => {
       syncInputsToMemory();
@@ -449,6 +500,8 @@ export function openCardEditorModal(opts: CardModalOptions): () => void {
               images: workingImages,
               textPrompt: workingImages.length === 0 ? titleTa2 : undefined,
             },
+            occlusionMasks: workingMasks.length > 0 ? workingMasks : existing.occlusionMasks,
+            ioRevealMode: workingIoRevealMode,
             back: {
               ...existing.back,
               titleTa2Converted: titleTa2,
@@ -473,6 +526,7 @@ export function openCardEditorModal(opts: CardModalOptions): () => void {
               images: workingImages,
               textPrompt: workingImages.length === 0 ? titleTa2 : undefined,
             },
+            ...(workingMasks.length > 0 ? { occlusionMasks: workingMasks, ioRevealMode: workingIoRevealMode } : {}),
             back: {
               titleSourceEn: titleEn,
               titleTa2Converted: titleTa2,

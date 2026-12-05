@@ -113,6 +113,7 @@ export type FontFamilyId = 'sans' | 'serif' | 'mono' | 'rounded';
 export type FontScaleId = 'compact' | 'normal' | 'large' | 'xlarge';
 export type FlipDisplayMode = 'side-by-side' | 'single-side';
 export type StudyCardMode = 'image_occlusion' | 'basic';
+export type IoRevealMode = 'hide_all_guess_one' | 'hide_one_guess_one';
 export type UserRole = 'user' | 'admin';
 
 export interface UserPreferences {
@@ -121,6 +122,7 @@ export interface UserPreferences {
   fontScale: FontScaleId;
   flipMode: FlipDisplayMode;
   studyMode?: StudyCardMode;
+  ioRevealMode?: IoRevealMode;
 }
 
 export interface DailyActivityRecord {
@@ -196,6 +198,7 @@ const DEFAULT_PREFERENCES: UserPreferences = {
   fontScale: 'normal',
   flipMode: 'side-by-side',
   studyMode: 'image_occlusion',
+  ioRevealMode: 'hide_all_guess_one',
 };
 
 const PALETTES = new Set<ThemePaletteId>(['crimson', 'obsidian', 'navy', 'forest', 'editorial_light']);
@@ -203,6 +206,7 @@ const FONT_FAMILIES = new Set<FontFamilyId>(['sans', 'serif', 'mono', 'rounded']
 const FONT_SCALES = new Set<FontScaleId>(['compact', 'normal', 'large', 'xlarge']);
 const FLIP_MODES = new Set<FlipDisplayMode>(['side-by-side', 'single-side']);
 const STUDY_MODES = new Set<StudyCardMode>(['image_occlusion', 'basic']);
+const IO_REVEAL_MODES = new Set<IoRevealMode>(['hide_all_guess_one', 'hide_one_guess_one']);
 
 function getConfig(): AccountRepoConfig {
   return {
@@ -333,6 +337,10 @@ function mergePreferences(current: UserPreferences | undefined, patch: unknown):
       current?.studyMode && STUDY_MODES.has(current.studyMode)
         ? current.studyMode
         : DEFAULT_PREFERENCES.studyMode,
+    ioRevealMode:
+      current?.ioRevealMode && IO_REVEAL_MODES.has(current.ioRevealMode)
+        ? current.ioRevealMode
+        : DEFAULT_PREFERENCES.ioRevealMode,
   };
   if (!patch || typeof patch !== 'object' || Array.isArray(patch)) {
     return base;
@@ -352,6 +360,9 @@ function mergePreferences(current: UserPreferences | undefined, patch: unknown):
   }
   if (typeof p.studyMode === 'string' && STUDY_MODES.has(p.studyMode as StudyCardMode)) {
     base.studyMode = p.studyMode as StudyCardMode;
+  }
+  if (typeof p.ioRevealMode === 'string' && IO_REVEAL_MODES.has(p.ioRevealMode as IoRevealMode)) {
+    base.ioRevealMode = p.ioRevealMode as IoRevealMode;
   }
   return base;
 }

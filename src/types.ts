@@ -61,6 +61,26 @@ export interface LeitnerState {
   intervalDays?: number;
 }
 
+export interface OcclusionMask {
+  id: string;
+  imageIndex: number;
+  x: number;
+  y: number;
+  w: number;
+  h: number;
+  labelKey?: string;
+  groupId?: string;
+  answerText?: string;
+}
+
+export interface StudyUnitRef {
+  unitId: string;
+  cardId: string;
+  maskIds: string[];
+  labelKeys: string[];
+  groupKey?: string;
+}
+
 export type CardOrigin = 'builtin' | 'custom' | 'private';
 
 export interface Card {
@@ -91,6 +111,8 @@ export interface Card {
     commentBlock: string | null;
     clinicalBlock: string | null;
   };
+  occlusionMasks?: OcclusionMask[];
+  ioRevealMode?: IoRevealMode;
   leitner: LeitnerState;
   createdAt: number;
   updatedAt: number;
@@ -208,6 +230,7 @@ export type FontFamilyId = 'sans' | 'serif' | 'mono' | 'rounded';
 export type FontScaleId = 'compact' | 'normal' | 'large' | 'xlarge';
 export type FlipDisplayMode = 'side-by-side' | 'single-side';
 export type StudyCardMode = 'image_occlusion' | 'basic';
+export type IoRevealMode = 'hide_all_guess_one' | 'hide_one_guess_one';
 export type UserRole = 'user' | 'admin';
 
 export interface UserPreferences {
@@ -216,6 +239,7 @@ export interface UserPreferences {
   fontScale: FontScaleId;
   flipMode: FlipDisplayMode;
   studyMode?: StudyCardMode;
+  ioRevealMode?: IoRevealMode;
 }
 
 export interface DailyActivityRecord {

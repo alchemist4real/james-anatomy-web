@@ -1,4 +1,15 @@
-import type { Card, FlipDisplayMode, MasteryBox, StudyCardMode, StudyFace, TaxonomyData } from '../types';
+import type {
+  Card,
+  FlipDisplayMode,
+  IoRevealMode,
+  LeitnerState,
+  MasteryBox,
+  OcclusionMask,
+  StudyCardMode,
+  StudyFace,
+  StudyUnitRef,
+  TaxonomyData,
+} from '../types';
 import { escapeHtml } from '../core/dom';
 import { previewGradeIntervals } from '../core/leitner';
 import { resolveCardImageSrc, resolveMountFallbackUrl } from '../core/assetResolver';
@@ -6,9 +17,13 @@ import { UI_ICONS } from './icons';
 
 export interface StudyStageProps {
   card: Card | null;
+  studyUnit: StudyUnitRef | null;
+  unitLeitner?: LeitnerState;
   face: StudyFace;
   flipMode?: FlipDisplayMode;
   studyMode?: StudyCardMode;
+  ioRevealMode?: IoRevealMode;
+  ioMasksHiddenOnBack?: boolean;
   queueIndex: number;
   queueLength: number;
   canUndo: boolean;
@@ -21,8 +36,11 @@ export interface StudyStageProps {
   onImageIndexChange: (idx: number) => void;
   onZoomChange: (zoom: number, panX: number, panY: number) => void;
   onToggleMobilePeek: () => void;
+  onToggleIoMasksOnBack?: () => void;
   onFlip: () => void;
   onStudyModeChange?: (mode: StudyCardMode) => void;
+  onIoRevealModeChange?: (mode: IoRevealMode) => void;
+  onEditMasks?: (card: Card) => void;
   onGrade: (box: MasteryBox, fromGesture?: boolean) => void;
   onManualMove: (box: MasteryBox) => void;
   onUndo: () => void;
@@ -37,13 +55,13 @@ export interface StudyStageProps {
 const SWIPE_COMMIT_PX = 72;
 const SWIPE_STAMP_PX = 24;
 
-let lastRenderedCardId: string | null = null;
+let lastRenderedUnitId: string | null = null;
 let lastRenderedFace: StudyFace | null = null;
 
 export function renderStudyStage(container: HTMLElement, props: StudyStageProps): void {
   const { card } = props;
   if (!card) {
-    lastRenderedCardId = null;
+    lastRenderedUnitId = null;
     lastRenderedFace = null;
     container.innerHTML = `
       <main class="study-stage ja-view-enter" style="justify-content:center;align-items:center;">
@@ -77,13 +95,26 @@ export function renderStudyStage(container: HTMLElement, props: StudyStageProps)
     (document.documentElement.getAttribute('data-study-mode') === 'basic'
       ? 'basic'
       : 'image_occlusion');
+  const ioRevealMode: IoRevealMode =
+    card.ioRevealMode ??
+    props.ioRevealMode ??
+    (document.documentElement.getAttribute('data-io-reveal') === 'hide_one_guess_one'
+      ? 'hide_one_guess_one'
+      : 'hide_all_guess_one');
 
-  const gradePreviews = previewGradeIntervals(card.leitner);
+  const allMasks: OcclusionMask[] = card.occlusionMasks ?? [];
+  const targetMaskSet = new Set(props.studyUnit?.maskIds ?? []);
+  const targetLabelSet = new Set(props.studyUnit?.labelKeys ?? []);
+  const isIoActive = studyMode === 'image_occlusion' && allMasks.length > 0 && targetMaskSet.size > 0;
+  const activeUnitLeitner = props.unitLeitner ?? card.leitner;
+  const activeUnitId = props.studyUnit?.unitId ?? card.id;
+
+  const gradePreviews = previewGradeIntervals(activeUnitLeitner);
 
   const isFreshStudyMount = !container.querySelector('.study-stage');
-  const isFlipTransition = lastRenderedCardId === card.id && lastRenderedFace !== props.face;
-  const isCardChange = lastRenderedCardId !== card.id;
-  lastRenderedCardId = card.id;
+  const isFlipTransition = lastRenderedUnitId === activeUnitId && lastRenderedFace !== props.face;
+  const isCardChange = lastRenderedUnitId !== activeUnitId;
+  lastRenderedUnitId = activeUnitId;
   lastRenderedFace = props.face;
 
   const surfaceClasses = [
@@ -111,9 +142,51 @@ export function renderStudyStage(container: HTMLElement, props: StudyStageProps)
         : 'Netter Only';
 
   const hasImages = card.front.images.length > 0;
-  const activeImg = hasImages
-    ? card.front.images[Math.min(props.imageIndex, card.front.images.length - 1)]
-    : null;
+  const activeImageIndex = hasImages
+    ? Math.min(props.imageIndex, card.front.images.length - 1)
+    : 0;
+  const activeImg = hasImages ? card.front.images[activeImageIndex] : null;
+  const masksOnImage = allMasks.filter((m) => m.imageIndex === activeImageIndex);
+
+  const renderMaskOverlays = () => {
+    if (!isIoActive || masksOnImage.length === 0) return '';
+    if (props.face === 'back' && props.ioMasksHiddenOnBack) return '';
+
+    return masksOnImage
+      .map((mask) => {
+        const isTarget = targetMaskSet.has(mask.id);
+        let stateClass = '';
+        let badge = '';
+
+        if (props.face === 'front') {
+          if (isTarget) {
+            stateClass =
+              ioRevealMode === 'hide_one_guess_one'
+                ? 'is-target is-occluded'
+                : 'is-target is-active-highlight';
+            badge = mask.labelKey ? `#${escapeHtml(mask.labelKey)}` : '?';
+          } else if (ioRevealMode === 'hide_all_guess_one') {
+            stateClass = 'is-occluded';
+          } else {
+            // HO-G1: non-target masks stay completely uncovered
+            return '';
+          }
+        } else {
+          if (isTarget) {
+            stateClass = 'is-revealed';
+            badge = mask.labelKey ? `#${escapeHtml(mask.labelKey)}` : '';
+          } else if (ioRevealMode === 'hide_all_guess_one') {
+            stateClass = 'is-occluded is-back-dim';
+          } else {
+            return '';
+          }
+        }
+
+        const style = `left:${(mask.x * 100).toFixed(3)}%;top:${(mask.y * 100).toFixed(3)}%;width:${(mask.w * 100).toFixed(3)}%;height:${(mask.h * 100).toFixed(3)}%;`;
+        return `<div class="io-mask ${stateClass}" style="${style}" data-mask-id="${escapeHtml(mask.id)}">${badge ? `<span class="io-mask-tag tabular">${badge}</span>` : ''}</div>`;
+      })
+      .join('');
+  };
 
   const renderImagePane = (paneId: string, extraClass = '') => {
     if (!activeImg) {
@@ -135,18 +208,31 @@ export function renderStudyStage(container: HTMLElement, props: StudyStageProps)
       <div class="${extraClass}" id="${paneId}">
         ${paneId === 'back-pane' ? `<button type="button" class="btn mobile-close-peek" data-stop-flip="true" id="btn-close-peek">← Answers</button>` : ''}
         <div class="plate-toolbar" data-stop-flip="true">
+          ${
+            isIoActive && props.face === 'back'
+              ? `<button type="button" class="btn" id="btn-toggle-io-masks" title="Toggle Occlusion Masks">${props.ioMasksHiddenOnBack ? 'Show Masks' : 'Uncover All'}</button>`
+              : ''
+          }
           <button type="button" class="btn" id="${paneId}-zoom-out" title="Zoom Out" aria-label="Zoom Out">${UI_ICONS.minus}</button>
           <button type="button" class="btn tabular" id="${paneId}-zoom-reset" title="Reset Zoom (Esc)">${Math.round(props.zoom * 100)}%</button>
           <button type="button" class="btn" id="${paneId}-zoom-in" title="Zoom In" aria-label="Zoom In">${UI_ICONS.plus}</button>
         </div>
 
-        <img
-          id="${paneId}-img"
-          class="plate-img"
-          alt="${escapeHtml(card.back.titleTa2Converted)}"
+        <div
+          id="${paneId}-canvas-wrap"
+          class="plate-canvas-wrap"
           style="transform:translate(${props.panX}px, ${props.panY}px) scale(${props.zoom});"
-          draggable="false"
-        />
+        >
+          <img
+            id="${paneId}-img"
+            class="plate-img"
+            alt="${escapeHtml(card.back.titleTa2Converted)}"
+            draggable="false"
+          />
+          <div id="${paneId}-masks" class="io-mask-layer" aria-hidden="true">
+            ${renderMaskOverlays()}
+          </div>
+        </div>
 
         <div id="${paneId}-err" class="img-error-box hidden">
           <p style="margin:0 0 8px;font-weight:700;">Failed to load image (${escapeHtml(activeImg.filename)})</p>
@@ -157,7 +243,7 @@ export function renderStudyStage(container: HTMLElement, props: StudyStageProps)
           card.front.images.length > 1
             ? `<div class="plate-nav" data-stop-flip="true">
                 <button type="button" class="btn" id="${paneId}-prev-img" aria-label="Prev Image">${UI_ICONS.chevLeft}</button>
-                <span class="tabular">${props.imageIndex + 1} / ${card.front.images.length}</span>
+                <span class="tabular">${activeImageIndex + 1} / ${card.front.images.length}</span>
                 <button type="button" class="btn" id="${paneId}-next-img" aria-label="Next Image">${UI_ICONS.chevRight}</button>
               </div>`
             : ''
@@ -166,15 +252,75 @@ export function renderStudyStage(container: HTMLElement, props: StudyStageProps)
     `;
   };
 
+  const renderTargetSpotlight = () => {
+    if (!isIoActive) return '';
+    const targetMasks = allMasks.filter((m) => targetMaskSet.has(m.id));
+    const matchedLabels = card.back.labelAnswers.filter((l) => targetLabelSet.has(l.key));
+    const customAnswers = targetMasks
+      .map((m) => ({
+        key: m.labelKey ?? '',
+        text: m.answerText?.trim() ?? '',
+      }))
+      .filter((x) => x.text.length > 0);
+
+    if (matchedLabels.length === 0 && customAnswers.length === 0) {
+      return `
+        <div class="io-target-spotlight">
+          <div class="io-target-eyebrow">Target Structure (${ioRevealMode === 'hide_all_guess_one' ? 'Hide All, Guess One' : 'Hide One, Guess One'})</div>
+          <div class="io-target-main">Region highlighted in green on the plate</div>
+        </div>
+      `;
+    }
+
+    const itemsHtml =
+      matchedLabels.length > 0
+        ? matchedLabels
+            .map(
+              (l) => `
+                <div class="io-target-item">
+                  <span class="label-badge tabular">${escapeHtml(l.key)}</span>
+                  <div>
+                    <div class="io-target-main">${escapeHtml(l.ta2LatinDisplay)}</div>
+                    <div class="label-en-sub">
+                      <span>${escapeHtml(l.sourceTextEn)}</span>
+                      ${l.ta2Id ? `<span class="badge badge-muted tabular">TA2 #${l.ta2Id}</span>` : ''}
+                    </div>
+                  </div>
+                </div>
+              `,
+            )
+            .join('')
+        : customAnswers
+            .map(
+              (c, idx) => `
+                <div class="io-target-item">
+                  <span class="label-badge tabular">${escapeHtml(c.key || String(idx + 1))}</span>
+                  <div class="io-target-main">${escapeHtml(c.text)}</div>
+                </div>
+              `,
+            )
+            .join('');
+
+    return `
+      <div class="io-target-spotlight">
+        <div class="io-target-eyebrow">
+          Target Structure · ${ioRevealMode === 'hide_all_guess_one' ? 'Hide All, Guess One' : 'Hide One, Guess One'}
+        </div>
+        ${itemsHtml}
+      </div>
+    `;
+  };
+
   const renderBackAnswers = () => {
     const labelsHtml = card.back.labelAnswers
       .map((l) => {
+        const isTargetRow = isIoActive && targetLabelSet.has(l.key);
         const flagBadge =
           l.reviewStatus !== 'VERIFIED'
             ? `<span class="badge badge-ochre">${escapeHtml(l.reviewStatus.replace('FLAGGED_', ''))}</span>`
             : '';
         return `
-          <li class="label-row">
+          <li class="label-row ${isTargetRow ? 'is-io-target-row' : ''}">
             <span class="label-badge tabular">${escapeHtml(l.key)}</span>
             <div>
               <div class="label-ta2">${escapeHtml(l.ta2LatinDisplay)}</div>
@@ -244,12 +390,14 @@ export function renderStudyStage(container: HTMLElement, props: StudyStageProps)
               </div>`
             : ''
         }
+        ${renderTargetSpotlight()}
         <h2 class="back-title-ta2">${escapeHtml(card.back.titleTa2Converted)}</h2>
         <p class="back-title-en">
           Netter: ${escapeHtml(card.back.titleSourceEn)}
           ${card.back.titleTa2Id ? ` · TA2 #${card.back.titleTa2Id}` : ''}
           ${card.atlasPlateRef ? ` · ${escapeHtml(card.atlasPlateRef)}` : ''}
         </p>
+        ${isIoActive ? `<div class="io-all-labels-hdr">All Plate Labels (${card.back.labelAnswers.length})</div>` : ''}
         <ul class="label-list">${labelsHtml}</ul>
         ${muscleHtml}
         ${commentHtml}
@@ -259,42 +407,15 @@ export function renderStudyStage(container: HTMLElement, props: StudyStageProps)
     `;
   };
 
-  const renderFrontBasic = () => {
-    const labelCount = card.back.labelAnswers.length;
-    const cuesHtml =
-      labelCount > 0
-        ? `<div class="basic-cues-row">
-            ${card.back.labelAnswers
-              .slice(0, 12)
-              .map(
-                (l) =>
-                  `<span class="badge badge-muted tabular">#${escapeHtml(l.key)}</span>`,
-              )
-              .join('')}
-            ${labelCount > 12 ? `<span class="badge badge-muted tabular">+${labelCount - 12} more</span>` : ''}
-          </div>`
-        : '';
+  const targetHintLabel =
+    isIoActive && props.studyUnit?.labelKeys.length
+      ? `Guess #${props.studyUnit.labelKeys.join(', #')} (${ioRevealMode === 'hide_all_guess_one' ? 'HA-G1' : 'HO-G1'}) · Tap to reveal`
+      : 'Tap card to flip · Swipe → Mastered · ← Partial · ↑ Again';
 
-    return `
-      <div class="front-viewer ${faceSwapClass}" id="front-basic-pane">
-        <div class="text-front-card basic-front-card">
-          <div style="display:flex;align-items:center;justify-content:center;gap:6px;flex-wrap:wrap;margin-bottom:8px;">
-            <span class="badge badge-crimson">Basic Card</span>
-            <span class="badge badge-ochre">${escapeHtml(covLabel)}</span>
-            ${card.atlasPlateRef ? `<span class="badge badge-muted">${escapeHtml(card.atlasPlateRef)}</span>` : ''}
-          </div>
-          <h2>${escapeHtml(card.back.titleTa2Converted)}</h2>
-          <p class="basic-front-sub">${escapeHtml(card.front.textPrompt || card.back.titleSourceEn)}</p>
-          ${
-            labelCount > 0
-              ? `<p class="basic-front-prompt">Recall <strong>${labelCount} numbered anatomical structures</strong> for this topic, then tap to reveal the Netter plate and TA2 answers.</p>`
-              : `<p class="basic-front-prompt">Recall key TA2 landmarks, relations, and clinical notes, then tap to flip.</p>`
-          }
-          ${cuesHtml}
-        </div>
-      </div>
-    `;
-  };
+  const unitLabelChip =
+    isIoActive && props.studyUnit?.labelKeys.length
+      ? `<span class="badge badge-crimson tabular">#${escapeHtml(props.studyUnit.labelKeys.join('+'))}</span>`
+      : '';
 
   container.innerHTML = `
     <div class="study-micro-header">
@@ -303,19 +424,33 @@ export function renderStudyStage(container: HTMLElement, props: StudyStageProps)
           ${escapeHtml(secTitle)} · ${escapeHtml(blokBadges || 'General')} · ${escapeHtml(card.netterCode || card.id)}
         </span>
         <span class="queue-pos tabular">${props.queueIndex + 1} / ${props.queueLength}</span>
+        ${unitLabelChip}
         <span class="badge ${card.coverageStatus === 'BOTH_NETTER_AND_DAFSTRUK' ? 'badge-green' : 'badge-muted'}">${escapeHtml(covLabel)}</span>
       </div>
 
       <div class="micro-right">
         <div class="study-mode-pill" role="group" aria-label="Study Mode">
-          <button type="button" class="mode-toggle-btn ${studyMode === 'image_occlusion' ? 'active' : ''}" data-set-study-mode="image_occlusion" title="Image Occlusion Mode (Plate on Front)">IO</button>
-          <button type="button" class="mode-toggle-btn ${studyMode === 'basic' ? 'active' : ''}" data-set-study-mode="basic" title="Basic Flashcard Mode (Text Prompt on Front)">Basic</button>
+          <button type="button" class="mode-toggle-btn ${studyMode === 'image_occlusion' ? 'active' : ''}" data-set-study-mode="image_occlusion" title="Image Occlusion (Per-mask HA-G1 / HO-G1)">IO</button>
+          <button type="button" class="mode-toggle-btn ${studyMode === 'basic' ? 'active' : ''}" data-set-study-mode="basic" title="Basic Card (Full plate Front → Answers Back)">Basic</button>
         </div>
+        ${
+          studyMode === 'image_occlusion'
+            ? `<div class="study-mode-pill io-submode-pill" role="group" aria-label="Occlusion Mode">
+                <button type="button" class="mode-toggle-btn ${ioRevealMode === 'hide_all_guess_one' ? 'active' : ''}" data-set-io-reveal="hide_all_guess_one" title="Hide All, Guess One (HA-G1)">HA</button>
+                <button type="button" class="mode-toggle-btn ${ioRevealMode === 'hide_one_guess_one' ? 'active' : ''}" data-set-io-reveal="hide_one_guess_one" title="Hide One, Guess One (HO-G1)">HO</button>
+              </div>`
+            : ''
+        }
         <div class="manual-move-pill" role="group" aria-label="Move Mastery Box">
-          <button type="button" class="move-btn ${card.leitner.box === 1 ? 'active' : ''}" data-move-box="1" title="Move to Box 1 · Unseen" aria-label="Move to Box 1 Unseen"><span class="dot dot-1"></span><span class="move-txt-full">Unseen</span><span class="move-txt-short">1</span></button>
-          <button type="button" class="move-btn ${card.leitner.box === 2 ? 'active' : ''}" data-move-box="2" title="Move to Box 2 · Partial" aria-label="Move to Box 2 Partial"><span class="dot dot-2"></span><span class="move-txt-full">Partial</span><span class="move-txt-short">2</span></button>
-          <button type="button" class="move-btn ${card.leitner.box === 3 ? 'active' : ''}" data-move-box="3" title="Move to Box 3 · Mastered" aria-label="Move to Box 3 Mastered"><span class="dot dot-3"></span><span class="move-txt-full">Mastered</span><span class="move-txt-short">3</span></button>
+          <button type="button" class="move-btn ${activeUnitLeitner.box === 1 ? 'active' : ''}" data-move-box="1" title="Move to Box 1 · Unseen" aria-label="Move to Box 1 Unseen"><span class="dot dot-1"></span><span class="move-txt-full">Unseen</span><span class="move-txt-short">1</span></button>
+          <button type="button" class="move-btn ${activeUnitLeitner.box === 2 ? 'active' : ''}" data-move-box="2" title="Move to Box 2 · Partial" aria-label="Move to Box 2 Partial"><span class="dot dot-2"></span><span class="move-txt-full">Partial</span><span class="move-txt-short">2</span></button>
+          <button type="button" class="move-btn ${activeUnitLeitner.box === 3 ? 'active' : ''}" data-move-box="3" title="Move to Box 3 · Mastered" aria-label="Move to Box 3 Mastered"><span class="dot dot-3"></span><span class="move-txt-full">Mastered</span><span class="move-txt-short">3</span></button>
         </div>
+        ${
+          hasImages
+            ? `<button type="button" class="icon-btn" id="btn-edit-masks" title="Edit IO Masks (${allMasks.length})" aria-label="Edit IO Masks">${UI_ICONS.layers}</button>`
+            : ''
+        }
         <button type="button" class="icon-btn" id="btn-move-deck" title="Move Card to Another Deck" aria-label="Move Deck">${UI_ICONS.folderMove}</button>
         <button type="button" class="icon-btn" id="btn-edit-card" title="Edit Card" aria-label="Edit Card">${UI_ICONS.edit}</button>
         <button type="button" class="icon-btn" id="btn-delete-card" title="Delete Card" aria-label="Delete Card">${UI_ICONS.trash}</button>
@@ -327,9 +462,7 @@ export function renderStudyStage(container: HTMLElement, props: StudyStageProps)
         <div id="ja-swipe-stamp" class="swipe-stamp" aria-hidden="true"></div>
         ${
           props.face === 'front'
-            ? studyMode === 'basic'
-              ? renderFrontBasic()
-              : renderImagePane('front-pane', ['front-viewer', faceSwapClass].filter(Boolean).join(' '))
+            ? renderImagePane('front-pane', ['front-viewer', faceSwapClass].filter(Boolean).join(' '))
             : `<div class="${['back-layout', faceSwapClass].filter(Boolean).join(' ')}">
                 ${renderImagePane('back-pane', `back-image-pane ${props.mobilePeeking ? 'mobile-peeking' : ''}`)}
                 ${renderBackAnswers()}
@@ -344,7 +477,7 @@ export function renderStudyStage(container: HTMLElement, props: StudyStageProps)
       </button>
       ${
         props.face === 'front'
-          ? `<span class="dock-hint-pill" id="ja-dock-hint">Tap card to flip · Swipe → Mastered · ← Partial · ↑ Again</span>`
+          ? `<span class="dock-hint-pill" id="ja-dock-hint">${escapeHtml(targetHintLabel)}</span>`
           : `<button type="button" class="dock-btn grade-2" data-grade="2" title="Partial · Next review in ${gradePreviews[2]} (2 / Swipe Left)">${UI_ICONS.arrowLeft}<span>Partial</span><span class="dock-int tabular">${gradePreviews[2]}</span></button>
              <button type="button" class="dock-btn grade-1" data-grade="1" title="Again · Repeat in session & ${gradePreviews[1]} (1 / Swipe Up)">${UI_ICONS.arrowUp}<span>Again</span><span class="dock-int tabular">${gradePreviews[1]}</span></button>
              <button type="button" class="dock-btn grade-3" data-grade="3" title="Mastered · Next review in ${gradePreviews[3]} (3 / Swipe Right)"><span>Mastered</span><span class="dock-int tabular">${gradePreviews[3]}</span>${UI_ICONS.arrowRight}</button>`
@@ -354,20 +487,37 @@ export function renderStudyStage(container: HTMLElement, props: StudyStageProps)
 
   const paneId = props.face === 'front' ? 'front-pane' : 'back-pane';
   const paneEl = container.querySelector<HTMLElement>(`#${paneId}`);
+  const canvasWrapEl = container.querySelector<HTMLElement>(`#${paneId}-canvas-wrap`);
   const imgEl = container.querySelector<HTMLImageElement>(`#${paneId}-img`);
+  const maskLayerEl = container.querySelector<HTMLElement>(`#${paneId}-masks`);
   const errEl = container.querySelector<HTMLElement>(`#${paneId}-err`);
   const cardSurfaceEl = container.querySelector<HTMLElement>('#ja-card-surface');
   const stampEl = container.querySelector<HTMLElement>('#ja-swipe-stamp');
   const answersEl = container.querySelector<HTMLElement>('#ja-back-answers');
 
+  const syncMaskLayerToImg = () => {
+    if (!imgEl || !maskLayerEl) return;
+    const w = imgEl.clientWidth;
+    const h = imgEl.clientHeight;
+    if (w > 0 && h > 0) {
+      maskLayerEl.style.left = `${imgEl.offsetLeft}px`;
+      maskLayerEl.style.top = `${imgEl.offsetTop}px`;
+      maskLayerEl.style.width = `${w}px`;
+      maskLayerEl.style.height = `${h}px`;
+    }
+  };
+
   if (activeImg && imgEl) {
+    let ro: ResizeObserver | null = null;
     const loadImg = async () => {
       errEl?.classList.add('hidden');
       imgEl.classList.remove('hidden');
       try {
         const src = await resolveCardImageSrc(activeImg);
         if (!imgEl.isConnected) return;
+        imgEl.onload = () => syncMaskLayerToImg();
         imgEl.src = src;
+        if (imgEl.complete) syncMaskLayerToImg();
       } catch {
         if (!imgEl.isConnected) return;
         imgEl.classList.add('hidden');
@@ -383,6 +533,17 @@ export function renderStudyStage(container: HTMLElement, props: StudyStageProps)
       imgEl.classList.add('hidden');
       errEl?.classList.remove('hidden');
     };
+    if (typeof ResizeObserver !== 'undefined') {
+      ro = new ResizeObserver(() => {
+        if (!imgEl.isConnected) {
+          ro?.disconnect();
+          return;
+        }
+        syncMaskLayerToImg();
+      });
+      ro.observe(imgEl);
+      if (canvasWrapEl) ro.observe(canvasWrapEl);
+    }
     void loadImg();
     container.querySelector(`#${paneId}-retry`)?.addEventListener('click', (e) => {
       e.stopPropagation();
@@ -411,13 +572,15 @@ export function renderStudyStage(container: HTMLElement, props: StudyStageProps)
     });
     paneEl.querySelector(`#${paneId}-prev-img`)?.addEventListener('click', (e) => {
       e.stopPropagation();
-      const len = card.front.images.length;
-      props.onImageIndexChange((props.imageIndex - 1 + len) % len);
+      props.onImageIndexChange((activeImageIndex - 1 + card.front.images.length) % card.front.images.length);
     });
     paneEl.querySelector(`#${paneId}-next-img`)?.addEventListener('click', (e) => {
       e.stopPropagation();
-      const len = card.front.images.length;
-      props.onImageIndexChange((props.imageIndex + 1) % len);
+      props.onImageIndexChange((activeImageIndex + 1) % card.front.images.length);
+    });
+    paneEl.querySelector('#btn-toggle-io-masks')?.addEventListener('click', (e) => {
+      e.stopPropagation();
+      props.onToggleIoMasksOnBack?.();
     });
 
     paneEl.addEventListener(
@@ -476,8 +639,8 @@ export function renderStudyStage(container: HTMLElement, props: StudyStageProps)
       if (activePointers.size === 2 && pinchBaseDist > 0) {
         const dist = getPinchDist();
         liveZoom = Math.min(4, Math.max(1, +(pinchBaseZoom * (dist / pinchBaseDist)).toFixed(2)));
-        if (imgEl) {
-          imgEl.style.transform = `translate(${liveZoom === 1 ? 0 : basePanX}px, ${liveZoom === 1 ? 0 : basePanY}px) scale(${liveZoom})`;
+        if (canvasWrapEl) {
+          canvasWrapEl.style.transform = `translate(${liveZoom === 1 ? 0 : basePanX}px, ${liveZoom === 1 ? 0 : basePanY}px) scale(${liveZoom})`;
         }
         return;
       }
@@ -485,8 +648,8 @@ export function renderStudyStage(container: HTMLElement, props: StudyStageProps)
       if (panningZoomed && liveZoom > 1) {
         const dx = e.clientX - panStartX;
         const dy = e.clientY - panStartY;
-        if (imgEl) {
-          imgEl.style.transform = `translate(${basePanX + dx}px, ${basePanY + dy}px) scale(${liveZoom})`;
+        if (canvasWrapEl) {
+          canvasWrapEl.style.transform = `translate(${basePanX + dx}px, ${basePanY + dy}px) scale(${liveZoom})`;
         }
       }
     });
@@ -581,49 +744,50 @@ export function renderStudyStage(container: HTMLElement, props: StudyStageProps)
             return;
           }
         } else {
-          if (absX > absY * 1.05 || (dy < 0 && absY > absX * 1.05)) {
+          if (absX >= absY || dy < 0) {
             swiping = true;
-          } else if (dy > 14) {
+          } else {
             cancelled = true;
             return;
           }
-        }
-        if (swiping) {
-          cardSurfaceEl.classList.remove('card-anim-flip', 'card-anim-enter');
-          cardSurfaceEl.style.userSelect = 'none';
-          window.getSelection()?.removeAllRanges();
         }
       }
 
       if (!swiping) return;
 
-      let tx = dx;
-      let ty = dy * 0.18;
-      let rot = Math.max(-14, Math.min(14, dx / 22));
-
-      if (dy < -SWIPE_STAMP_PX && absY > absX * 1.15) {
-        swipeDir = 'up';
-        tx = dx * 0.22;
-        ty = dy;
-        rot = 0;
-        stampEl.className = 'swipe-stamp stamp-again visible';
-        stampEl.textContent = '↑ AGAIN';
-      } else if (dx > SWIPE_STAMP_PX && absX >= absY) {
-        swipeDir = 'right';
-        stampEl.className = 'swipe-stamp stamp-mastered visible';
-        stampEl.textContent = 'MASTERED →';
-      } else if (dx < -SWIPE_STAMP_PX && absX >= absY) {
-        swipeDir = 'left';
-        stampEl.className = 'swipe-stamp stamp-partial visible';
-        stampEl.textContent = '← PARTIAL';
-      } else {
-        swipeDir = null;
-        stampEl.className = 'swipe-stamp';
-        stampEl.textContent = '';
-      }
-
+      cardSurfaceEl.style.userSelect = 'none';
       cardSurfaceEl.style.transition = 'none';
-      cardSurfaceEl.style.transform = `translate3d(${tx}px, ${ty}px, 0) rotate(${rot}deg)`;
+
+      if (absX >= absY * 1.05) {
+        const clampedY = Math.max(-24, Math.min(24, dy * 0.2));
+        const rot = Math.max(-7, Math.min(7, dx * 0.032));
+        cardSurfaceEl.style.transform = `translate(${dx * 0.55}px, ${clampedY}px) rotate(${rot}deg)`;
+
+        if (dx >= SWIPE_STAMP_PX) {
+          swipeDir = 'right';
+          stampEl.className = 'swipe-stamp visible stamp-mastered';
+          stampEl.textContent = 'MASTERED';
+        } else if (dx <= -SWIPE_STAMP_PX) {
+          swipeDir = 'left';
+          stampEl.className = 'swipe-stamp visible stamp-partial';
+          stampEl.textContent = 'PARTIAL';
+        } else {
+          swipeDir = null;
+          stampEl.className = 'swipe-stamp';
+          stampEl.textContent = '';
+        }
+      } else if (dy < 0) {
+        cardSurfaceEl.style.transform = `translate(${dx * 0.18}px, ${dy * 0.52}px)`;
+        if (dy <= -SWIPE_STAMP_PX) {
+          swipeDir = 'up';
+          stampEl.className = 'swipe-stamp visible stamp-again';
+          stampEl.textContent = 'AGAIN';
+        } else {
+          swipeDir = null;
+          stampEl.className = 'swipe-stamp';
+          stampEl.textContent = '';
+        }
+      }
     };
 
     const onWinEnd = (e: PointerEvent) => {
@@ -657,7 +821,6 @@ export function renderStudyStage(container: HTMLElement, props: StudyStageProps)
         return;
       }
 
-      // Tap anywhere on card to flip Front <-> Back
       if (dist < 8) {
         const selText = window.getSelection()?.toString()?.trim();
         if (startedInAnswers && selText) return;
@@ -701,6 +864,7 @@ export function renderStudyStage(container: HTMLElement, props: StudyStageProps)
     props.onToggleMobilePeek();
   });
   container.querySelector('#btn-undo')?.addEventListener('click', props.onUndo);
+  container.querySelector('#btn-edit-masks')?.addEventListener('click', () => props.onEditMasks?.(card));
   container.querySelector('#btn-move-deck')?.addEventListener('click', () => props.onMoveDeck(card));
   container.querySelector('#btn-edit-card')?.addEventListener('click', () => props.onEditCard(card));
   container.querySelector('#btn-delete-card')?.addEventListener('click', () => props.onDeleteCard(card));
@@ -714,6 +878,12 @@ export function renderStudyStage(container: HTMLElement, props: StudyStageProps)
   container.querySelectorAll<HTMLButtonElement>('[data-set-study-mode]').forEach((btn) => {
     btn.addEventListener('click', () => {
       props.onStudyModeChange?.(btn.dataset.setStudyMode as StudyCardMode);
+    });
+  });
+
+  container.querySelectorAll<HTMLButtonElement>('[data-set-io-reveal]').forEach((btn) => {
+    btn.addEventListener('click', () => {
+      props.onIoRevealModeChange?.(btn.dataset.setIoReveal as IoRevealMode);
     });
   });
 

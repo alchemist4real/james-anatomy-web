@@ -135,12 +135,15 @@ function localRepoCardsPlugin(): Plugin {
   };
 }
 
+type IoRevealMode = 'hide_all_guess_one' | 'hide_one_guess_one';
+
 interface LocalPreferences {
   palette: 'crimson' | 'obsidian' | 'navy' | 'forest' | 'editorial_light';
   fontFamily: 'sans' | 'serif' | 'mono' | 'rounded';
   fontScale: 'compact' | 'normal' | 'large' | 'xlarge';
   flipMode: 'side-by-side' | 'single-side';
   studyMode?: 'image_occlusion' | 'basic';
+  ioRevealMode?: IoRevealMode;
 }
 
 interface LocalDailyActivity {
@@ -198,12 +201,14 @@ function localAccountsPlugin(): Plugin {
     fontScale: 'normal',
     flipMode: 'side-by-side',
     studyMode: 'image_occlusion',
+    ioRevealMode: 'hide_all_guess_one',
   };
   const PALETTES = new Set<LocalPreferences['palette']>(['crimson', 'obsidian', 'navy', 'forest', 'editorial_light']);
   const FONT_FAMILIES = new Set<LocalPreferences['fontFamily']>(['sans', 'serif', 'mono', 'rounded']);
   const FONT_SCALES = new Set<LocalPreferences['fontScale']>(['compact', 'normal', 'large', 'xlarge']);
   const FLIP_MODES = new Set<LocalPreferences['flipMode']>(['side-by-side', 'single-side']);
   const STUDY_MODES = new Set<NonNullable<LocalPreferences['studyMode']>>(['image_occlusion', 'basic']);
+  const IO_REVEAL_MODES = new Set<IoRevealMode>(['hide_all_guess_one', 'hide_one_guess_one']);
 
   const ensureSim = () => {
     fs.mkdirSync(simUsersDir, { recursive: true });
@@ -292,6 +297,10 @@ function localAccountsPlugin(): Plugin {
         current?.studyMode && STUDY_MODES.has(current.studyMode)
           ? current.studyMode
           : DEFAULT_PREFS.studyMode,
+      ioRevealMode:
+        current?.ioRevealMode && IO_REVEAL_MODES.has(current.ioRevealMode)
+          ? current.ioRevealMode
+          : DEFAULT_PREFS.ioRevealMode,
     };
     if (!patch || typeof patch !== 'object' || Array.isArray(patch)) return base;
     const p = patch as Record<string, unknown>;
@@ -318,6 +327,12 @@ function localAccountsPlugin(): Plugin {
       STUDY_MODES.has(p.studyMode as NonNullable<LocalPreferences['studyMode']>)
     ) {
       base.studyMode = p.studyMode as NonNullable<LocalPreferences['studyMode']>;
+    }
+    if (
+      typeof p.ioRevealMode === 'string' &&
+      IO_REVEAL_MODES.has(p.ioRevealMode as IoRevealMode)
+    ) {
+      base.ioRevealMode = p.ioRevealMode as IoRevealMode;
     }
     return base;
   };

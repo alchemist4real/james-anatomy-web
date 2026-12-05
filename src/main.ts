@@ -8,12 +8,15 @@ import type {
   CatalogAxis,
   DafstrukDataset,
   FilterState,
+  IoRevealMode,
   LeitnerState,
   MasteryBox,
   MountConfig,
+  OcclusionMask,
   SessionStats,
   StudyCardMode,
   StudyFace,
+  StudyUnitRef,
   TaxonomyData,
   UnsoedBlokId,
   UserAccountRecord,
@@ -37,8 +40,15 @@ import {
   gradeLeitner,
   manualMoveLeitner,
   requeueCardInSession,
-  sortCardsForStudyQueue,
 } from './core/leitner';
+import {
+  buildStudyUnitsForCard,
+  getEffectiveCardMasks,
+  getUnitLeitner,
+  loadIoMasksDataset,
+  mergeIoMasksIntoCards,
+  sortStudyUnitsForQueue,
+} from './core/ioEngine';
 import { UndoStack } from './core/undo';
 import { createDefaultFilter, filterCards } from './core/filter';
 import { attachKeyboardShortcuts } from './core/shortcuts';
@@ -101,6 +111,7 @@ import { openAccountModal } from './ui/AccountModal';
 import { startGuidedTour } from './ui/GuidedTour';
 import { openPreferencesModal } from './ui/PreferencesModal';
 import { openAdminDashboardModal } from './ui/AdminDashboardModal';
+import { openMaskEditorModal } from './ui/MaskEditorModal';
 
 const DATASET_VERSION = '2026.4';
 
@@ -146,6 +157,9 @@ class JamesAnatomyApp {
 
   private filter: FilterState = createDefaultFilter();
   private queue: string[] = [];
+  private unitsById = new Map<string, StudyUnitRef>();
+  private unitProgress: Record<string, LeitnerState> = {};
+  private ioMasksDataset: Record<string, OcclusionMask[]> = {};
   private queueIndex = 0;
 
   private imageIndex = 0;
@@ -153,6 +167,7 @@ class JamesAnatomyApp {
   private panX = 0;
   private panY = 0;
   private mobilePeeking = false;
+  private ioMasksHiddenOnBack = false;
 
   private lastGradedTs = 0;
   private undoStack = new UndoStack();
@@ -219,12 +234,18 @@ class JamesAnatomyApp {
       applyPreferencesToDom(this.preferences);
     }
 
-    const [storedVer, dbCards, dbTax, remoteRepoCards] = await Promise.all([
+    const [storedVer, dbCards, dbTax, remoteRepoCards, masksDataset, savedUnitProgress] = await Promise.all([
       getMeta<string>('datasetVersion'),
       getAllCardsFromDb(),
       getTaxonomyFromDb(),
       tryFetchRepoCards(),
+      loadIoMasksDataset(),
+      getMeta<Record<string, LeitnerState>>('ja_unit_progress_v1'),
     ]);
+    this.ioMasksDataset = masksDataset;
+    if (savedUnitProgress && typeof savedUnitProgress === 'object') {
+      this.unitProgress = { ...savedUnitProgress };
+    }
 
     if (dbCards.length > 0 && dbTax && storedVer === DATASET_VERSION) {
       this.cards = dbCards.filter((c) => !isPrivateCard(c));
@@ -302,6 +323,8 @@ class JamesAnatomyApp {
 
       this.cards = baseCards;
     }
+
+    mergeIoMasksIntoCards(this.cards, this.ioMasksDataset);
 
     // Hydrate from cached account before optional network login refresh
     if (this.account) {
@@ -728,6 +751,28 @@ class JamesAnatomyApp {
     }
 
     this.cards = [...baseCards, ...nextPrivCards];
+    mergeIoMasksIntoCards(this.cards, this.ioMasksDataset);
+
+    // Sync per-unit (IO mask/group) progress stored inside account.progress
+    for (const [uid, remoteSt] of Object.entries(acct.progress ?? {})) {
+      if (!uid.includes('::') || !remoteSt) continue;
+      const localSt = this.unitProgress[uid];
+      const remoteTs = remoteSt.lastReviewedAt ?? 0;
+      const localTs = localSt?.lastReviewedAt ?? 0;
+      if (opts.overwriteUnlistedBuiltIns || !localSt || remoteTs >= localTs || localSt.box !== remoteSt.box) {
+        this.unitProgress[uid] = structuredClone(remoteSt);
+        structureChanged = true;
+      }
+    }
+    if (opts.overwriteUnlistedBuiltIns) {
+      for (const uid of Object.keys(this.unitProgress)) {
+        if (uid.includes('::') && !acct.progress[uid]) {
+          delete this.unitProgress[uid];
+          structureChanged = true;
+        }
+      }
+    }
+    void setMeta('ja_unit_progress_v1', this.unitProgress).catch(() => {});
     return structureChanged;
   }
 
@@ -796,18 +841,78 @@ class JamesAnatomyApp {
     return this.dafstruk;
   }
 
-  private getCurrentCard(): Card | null {
-    const id = this.queue[this.queueIndex];
-    if (!id) return null;
-    return this.cards.find((c) => c.id === id && c.deletedAt === null) ?? null;
+  private getCurrentUnit(): StudyUnitRef | null {
+    const unitId = this.queue[this.queueIndex];
+    if (!unitId) return null;
+    return this.unitsById.get(unitId) ?? null;
   }
 
-  private rebuildQueue(preserveCardId?: string): void {
-    const matching = sortCardsForStudyQueue(filterCards(this.cards, this.filter));
-    this.queue = matching.map((c) => c.id);
+  private getCurrentCard(): Card | null {
+    const unit = this.getCurrentUnit();
+    if (!unit) return null;
+    return this.cards.find((c) => c.id === unit.cardId && c.deletedAt === null) ?? null;
+  }
+
+  private getEffectiveStudyMode(): StudyCardMode {
+    return this.preferences.studyMode ?? 'image_occlusion';
+  }
+
+  private expandAndSortUnits(matchingCards: Card[]): StudyUnitRef[] {
+    const studyMode = this.getEffectiveStudyMode();
+    const cardsById = new Map(matchingCards.map((c) => [c.id, c]));
+    let allUnits: StudyUnitRef[] = [];
+    for (const card of matchingCards) {
+      allUnits.push(...buildStudyUnitsForCard(card, studyMode));
+    }
+    if (studyMode === 'image_occlusion' && (this.filter.boxFilter !== 'all' || this.filter.belumHafalOnly)) {
+      allUnits = allUnits.filter((u) => {
+        const card = cardsById.get(u.cardId);
+        if (!card) return false;
+        const st = getUnitLeitner(card, u.unitId, this.unitProgress);
+        if (this.filter.boxFilter !== 'all' && st.box !== this.filter.boxFilter) return false;
+        if (this.filter.belumHafalOnly && st.box === 3) return false;
+        return true;
+      });
+    }
+    return sortStudyUnitsForQueue(allUnits, cardsById, this.unitProgress);
+  }
+
+  private computeActiveBoxCounts(activeCards: Card[]): { box1: number; box2: number; box3: number; total: number } {
+    const studyMode = this.getEffectiveStudyMode();
+    if (studyMode !== 'image_occlusion') {
+      return countBoxes(activeCards);
+    }
+    let box1 = 0;
+    let box2 = 0;
+    let box3 = 0;
+    for (const card of activeCards) {
+      const units = buildStudyUnitsForCard(card, 'image_occlusion');
+      for (const u of units) {
+        const st = getUnitLeitner(card, u.unitId, this.unitProgress);
+        if (st.box === 1) box1 += 1;
+        else if (st.box === 2) box2 += 1;
+        else box3 += 1;
+      }
+    }
+    return { box1, box2, box3, total: box1 + box2 + box3 };
+  }
+
+  private rebuildQueue(preserveCardOrUnitId?: string): void {
+    const studyMode = this.getEffectiveStudyMode();
+    const effectiveCardFilter =
+      studyMode === 'image_occlusion'
+        ? { ...this.filter, boxFilter: 'all' as const, belumHafalOnly: false }
+        : this.filter;
+    const matching = filterCards(this.cards, effectiveCardFilter);
+    const sortedUnits = this.expandAndSortUnits(matching);
+    this.unitsById = new Map(sortedUnits.map((u) => [u.unitId, u]));
+    this.queue = sortedUnits.map((u) => u.unitId);
     this.sessionAgainCounts.clear();
-    if (preserveCardId) {
-      const idx = this.queue.indexOf(preserveCardId);
+    if (preserveCardOrUnitId) {
+      let idx = this.queue.indexOf(preserveCardOrUnitId);
+      if (idx < 0) {
+        idx = sortedUnits.findIndex((u) => u.cardId === preserveCardOrUnitId);
+      }
       this.queueIndex = idx >= 0 ? idx : 0;
     } else {
       this.queueIndex = 0;
@@ -817,16 +922,23 @@ class JamesAnatomyApp {
   }
 
   private syncQueueAfterCardUpdate(updatedCard: Card, keepFace = true): boolean {
+    const currentUnitId = this.getCurrentUnit()?.unitId;
     const stillMatches = filterCards([updatedCard], this.filter).length > 0;
-    const prevIdx = this.queue.indexOf(updatedCard.id);
+    const prevIdx = currentUnitId ? this.queue.indexOf(currentUnitId) : -1;
 
     if (stillMatches) {
-      if (prevIdx >= 0) {
+      const unitsForCard = buildStudyUnitsForCard(updatedCard, this.getEffectiveStudyMode());
+      for (const u of unitsForCard) this.unitsById.set(u.unitId, u);
+
+      if (prevIdx >= 0 && unitsForCard.some((u) => u.unitId === currentUnitId)) {
         this.queueIndex = prevIdx;
         if (!keepFace) this.resetCardViewState();
       } else {
-        this.queue.splice(Math.min(this.queueIndex, this.queue.length), 0, updatedCard.id);
-        this.queueIndex = this.queue.indexOf(updatedCard.id);
+        const targetId = unitsForCard[0]?.unitId ?? updatedCard.id;
+        if (!this.queue.includes(targetId)) {
+          this.queue.splice(Math.min(this.queueIndex, this.queue.length), 0, targetId);
+        }
+        this.queueIndex = this.queue.indexOf(targetId);
         this.resetCardViewState();
       }
       this.prefetchNext();
@@ -846,17 +958,30 @@ class JamesAnatomyApp {
 
   private resetCardViewState(): void {
     this.face = 'front';
-    this.imageIndex = 0;
+    const unit = this.getCurrentUnit();
+    const card = unit ? this.cards.find((c) => c.id === unit.cardId) : null;
+    let targetImgIdx = 0;
+    if (unit && card && unit.maskIds.length > 0) {
+      const mask = getEffectiveCardMasks(card).find((m) => m.id === unit.maskIds[0]);
+      if (mask) targetImgIdx = mask.imageIndex;
+    }
+    this.imageIndex = targetImgIdx;
     this.zoom = 1;
     this.panX = 0;
     this.panY = 0;
     this.mobilePeeking = false;
+    this.ioMasksHiddenOnBack = false;
   }
 
   private prefetchNext(): void {
     const upcoming: Card[] = [];
-    for (let i = this.queueIndex + 1; i < Math.min(this.queue.length, this.queueIndex + 3); i++) {
-      const c = this.cards.find((x) => x.id === this.queue[i]);
+    const seenCardIds = new Set<string>();
+    for (let i = this.queueIndex + 1; i < Math.min(this.queue.length, this.queueIndex + 5); i++) {
+      const u = this.unitsById.get(this.queue[i]);
+      const cid = u?.cardId ?? this.queue[i];
+      if (seenCardIds.has(cid)) continue;
+      seenCardIds.add(cid);
+      const c = this.cards.find((x) => x.id === cid);
       if (c) upcoming.push(c);
     }
     prefetchUpcomingCards(upcoming);
@@ -870,19 +995,36 @@ class JamesAnatomyApp {
     this.render();
   }
 
+  private syncAggregateCardBox(card: Card, now: number): void {
+    const ioUnits = buildStudyUnitsForCard(card, 'image_occlusion');
+    if (ioUnits.length <= 1 && ioUnits[0]?.unitId === card.id) return;
+    const boxes = ioUnits.map((u) => getUnitLeitner(card, u.unitId, this.unitProgress).box);
+    const allMastered = boxes.length > 0 && boxes.every((b) => b === 3);
+    const anyProgressed = boxes.some((b) => b >= 2);
+    const aggBox: MasteryBox = allMastered ? 3 : anyProgressed ? 2 : 1;
+    card.leitner = {
+      ...card.leitner,
+      box: aggBox,
+      lastReviewedAt: now,
+    };
+  }
+
   private async gradeCurrentCard(box: MasteryBox, fromGesture = false): Promise<void> {
     const now = Date.now();
     if (now - this.lastGradedTs < 150) return;
     this.lastGradedTs = now;
     this.lastActivityTs = now;
 
+    const unit = this.getCurrentUnit();
     const card = this.getCurrentCard();
-    if (!card || (!fromGesture && this.face !== 'back')) return;
+    if (!unit || !card || (!fromGesture && this.face !== 'back')) return;
+
+    const currentUnitLeitner = getUnitLeitner(card, unit.unitId, this.unitProgress);
 
     this.undoStack.push({
-      cardId: card.id,
+      cardId: unit.unitId,
       actionType: 'grade',
-      previousLeitner: structuredClone(card.leitner),
+      previousLeitner: structuredClone(currentUnitLeitner),
       previousSessionStats: structuredClone(this.sessionStats),
       previousQueue: [...this.queue],
       previousQueueIndex: this.queueIndex,
@@ -890,7 +1032,15 @@ class JamesAnatomyApp {
       timestamp: now,
     });
 
-    card.leitner = gradeLeitner(card.leitner, box, now);
+    const nextUnitLeitner = gradeLeitner(currentUnitLeitner, box, now);
+    this.unitProgress[unit.unitId] = nextUnitLeitner;
+    void setMeta('ja_unit_progress_v1', this.unitProgress).catch(() => {});
+
+    if (unit.unitId === card.id) {
+      card.leitner = nextUnitLeitner;
+    } else {
+      this.syncAggregateCardBox(card, now);
+    }
     card.updatedAt = now;
     if (!isPrivateCard(card)) {
       await saveCardToDb(card);
@@ -899,7 +1049,10 @@ class JamesAnatomyApp {
     }
 
     if (this.account) {
-      this.pendingProgressPatch.set(card.id, structuredClone(card.leitner));
+      this.pendingProgressPatch.set(unit.unitId, structuredClone(nextUnitLeitner));
+      if (unit.unitId !== card.id) {
+        this.pendingProgressPatch.set(card.id, structuredClone(card.leitner));
+      }
       this.pendingReviewsDelta.total += 1;
       if (box === 3) this.pendingReviewsDelta.mastered += 1;
       else if (box === 2) this.pendingReviewsDelta.partial += 1;
@@ -907,20 +1060,20 @@ class JamesAnatomyApp {
       this.scheduleAccountSync(300);
     }
 
-    this.sessionStats.reviewedIds.push(card.id);
+    this.sessionStats.reviewedIds.push(unit.unitId);
     let advancedByMove = false;
     if (box === 1) {
       this.sessionStats.belum++;
-      if (!this.sessionStats.failedCardIds.includes(card.id)) {
-        this.sessionStats.failedCardIds.push(card.id);
+      if (!this.sessionStats.failedCardIds.includes(unit.unitId)) {
+        this.sessionStats.failedCardIds.push(unit.unitId);
       }
-      const nextRetries = (this.sessionAgainCounts.get(card.id) ?? 0) + 1;
-      this.sessionAgainCounts.set(card.id, nextRetries);
+      const nextRetries = (this.sessionAgainCounts.get(unit.unitId) ?? 0) + 1;
+      this.sessionAgainCounts.set(unit.unitId, nextRetries);
       if (nextRetries <= JamesAnatomyApp.MAX_SESSION_RETRIES) {
         const movedQueue = requeueCardInSession(
           this.queue,
           this.queueIndex,
-          card.id,
+          unit.unitId,
           nextRetries === 1 ? 4 : 8,
         );
         if (movedQueue) {
@@ -950,9 +1103,11 @@ class JamesAnatomyApp {
   }
 
   private async manualMoveCurrentCard(box: MasteryBox): Promise<void> {
+    const unit = this.getCurrentUnit();
     const card = this.getCurrentCard();
-    if (!card) return;
-    if (card.leitner.box === box) {
+    if (!unit || !card) return;
+    const prevUnitLeitner = getUnitLeitner(card, unit.unitId, this.unitProgress);
+    if (prevUnitLeitner.box === box) {
       showToast(`Already in ${BOX_NAMES[box]}.`);
       return;
     }
@@ -960,16 +1115,24 @@ class JamesAnatomyApp {
     this.lastActivityTs = now;
 
     this.undoStack.push({
-      cardId: card.id,
+      cardId: unit.unitId,
       actionType: 'manual_move',
-      previousLeitner: structuredClone(card.leitner),
+      previousLeitner: structuredClone(prevUnitLeitner),
       previousSessionStats: structuredClone(this.sessionStats),
       previousQueue: [...this.queue],
       previousQueueIndex: this.queueIndex,
       timestamp: now,
     });
 
-    card.leitner = manualMoveLeitner(card.leitner, box, now);
+    const nextUnitLeitner = manualMoveLeitner(prevUnitLeitner, box, now);
+    this.unitProgress[unit.unitId] = nextUnitLeitner;
+    void setMeta('ja_unit_progress_v1', this.unitProgress).catch(() => {});
+
+    if (unit.unitId === card.id) {
+      card.leitner = nextUnitLeitner;
+    } else {
+      this.syncAggregateCardBox(card, now);
+    }
     card.updatedAt = now;
     if (!isPrivateCard(card)) {
       await saveCardToDb(card);
@@ -978,8 +1141,12 @@ class JamesAnatomyApp {
     }
 
     if (this.account) {
-      this.pendingProgressPatch.set(card.id, structuredClone(card.leitner));
-      this.pendingForceProgressIds.add(card.id);
+      this.pendingProgressPatch.set(unit.unitId, structuredClone(nextUnitLeitner));
+      this.pendingForceProgressIds.add(unit.unitId);
+      if (unit.unitId !== card.id) {
+        this.pendingProgressPatch.set(card.id, structuredClone(card.leitner));
+        this.pendingForceProgressIds.add(card.id);
+      }
       this.scheduleAccountSync(250);
     }
 
@@ -992,17 +1159,28 @@ class JamesAnatomyApp {
     const snap = this.undoStack.pop();
     if (!snap) return;
 
-    const card = this.cards.find((c) => c.id === snap.cardId);
+    const unitId = snap.cardId;
+    const unit = this.unitsById.get(unitId);
+    const parentCardId = unit?.cardId ?? unitId.split('::')[0];
+    const card = this.cards.find((c) => c.id === parentCardId);
+
+    this.unitProgress[unitId] = structuredClone(snap.previousLeitner);
+    void setMeta('ja_unit_progress_v1', this.unitProgress).catch(() => {});
+
     if (card) {
-      card.leitner = structuredClone(snap.previousLeitner);
+      if (unitId === card.id) {
+        card.leitner = structuredClone(snap.previousLeitner);
+      } else {
+        this.syncAggregateCardBox(card, Date.now());
+      }
       if (!isPrivateCard(card)) {
         await saveCardToDb(card);
       } else if (this.account) {
         this.pendingPrivateCards.set(card.id, structuredClone(card));
       }
       if (this.account) {
-        this.pendingProgressPatch.set(card.id, structuredClone(card.leitner));
-        this.pendingForceProgressIds.add(card.id);
+        this.pendingProgressPatch.set(unitId, structuredClone(snap.previousLeitner));
+        this.pendingForceProgressIds.add(unitId);
         this.scheduleAccountSync(250);
       }
     }
@@ -1234,6 +1412,56 @@ class JamesAnatomyApp {
     }
 
     launchEditor();
+  }
+
+  private openMaskEditorForCard(card: Card): void {
+    const saveMaskEdits = async (
+      masks: OcclusionMask[],
+      ioRevealMode: IoRevealMode,
+      passcode?: string,
+    ) => {
+      const updated: Card = {
+        ...card,
+        isModified: true,
+        occlusionMasks: masks,
+        ioRevealMode,
+        updatedAt: Date.now(),
+      };
+      if (isRepoStoredCustomCard(updated)) {
+        const code = passcode || getSessionPasscode();
+        if (!code) throw new Error('Passcode required to update shared repo card.');
+        await saveCardToRepoStorage(updated, new Map(), code);
+      } else if (isPrivateCard(updated) && this.account) {
+        this.pendingPrivateCards.set(updated.id, structuredClone(updated));
+        await this.flushAccountSync();
+      } else {
+        await saveCardToDb(updated);
+      }
+      const idx = this.cards.findIndex((c) => c.id === updated.id);
+      if (idx >= 0) this.cards[idx] = updated;
+      this.rebuildQueue(updated.id);
+      showToast(`Saved ${masks.length} IO masks.`);
+      this.render();
+    };
+
+    const launchMaskModal = (passcode?: string) => {
+      this.openOverlay((onClose) =>
+        openMaskEditorModal({
+          card,
+          imageIndex: this.imageIndex,
+          initialMasks: getEffectiveCardMasks(card),
+          initialIoRevealMode: card.ioRevealMode ?? this.preferences.ioRevealMode ?? 'hide_all_guess_one',
+          onSave: async (res) => saveMaskEdits(res.masks, res.ioRevealMode, passcode),
+          onClose,
+        }),
+      );
+    };
+
+    if (isRepoStoredCustomCard(card)) {
+      this.withPasscode('edit masks on this shared repo card', (code) => launchMaskModal(code));
+      return;
+    }
+    launchMaskModal();
   }
 
   private openMoveDeckForCard(card: Card): void {
@@ -1776,7 +2004,7 @@ class JamesAnatomyApp {
 
   private render(): void {
     const activeCards = this.cards.filter((c) => c.deletedAt === null);
-    const boxCounts = countBoxes(activeCards);
+    const boxCounts = this.computeActiveBoxCounts(activeCards);
 
     this.root.className = this.view === 'study' ? 'study-shell' : '';
 
@@ -1885,8 +2113,10 @@ class JamesAnatomyApp {
             patch.searchQuery !== undefined && Object.keys(patch).length === 1;
           this.filter = { ...this.filter, ...patch };
           if (isSearchOnly) {
-            const matching = sortCardsForStudyQueue(filterCards(this.cards, this.filter));
-            this.queue = matching.map((c) => c.id);
+            const matching = filterCards(this.cards, this.filter);
+            const sortedUnits = this.expandAndSortUnits(matching);
+            this.unitsById = new Map(sortedUnits.map((u) => [u.unitId, u]));
+            this.queue = sortedUnits.map((u) => u.unitId);
             this.queueIndex = 0;
             this.sessionAgainCounts.clear();
             updateCatalogSearchInPlace(this.mainEl, buildCatalogProps());
@@ -1914,11 +2144,20 @@ class JamesAnatomyApp {
       renderBookShelfCatalog(this.mainEl, buildCatalogProps());
     } else {
       closeCatalogSearchPopover();
+      const activeUnit = this.getCurrentUnit();
+      const activeCard = this.getCurrentCard();
       renderStudyStage(this.mainEl, {
-        card: this.getCurrentCard(),
+        card: activeCard,
+        studyUnit: activeUnit,
+        unitLeitner:
+          activeCard && activeUnit
+            ? getUnitLeitner(activeCard, activeUnit.unitId, this.unitProgress)
+            : activeCard?.leitner,
         face: this.face,
         flipMode: this.preferences.flipMode,
-        studyMode: this.preferences.studyMode ?? 'image_occlusion',
+        studyMode: this.getEffectiveStudyMode(),
+        ioRevealMode: this.preferences.ioRevealMode ?? 'hide_all_guess_one',
+        ioMasksHiddenOnBack: this.ioMasksHiddenOnBack,
         queueIndex: this.queueIndex,
         queueLength: this.queue.length,
         canUndo: !this.undoStack.isEmpty(),
@@ -1945,10 +2184,21 @@ class JamesAnatomyApp {
           this.mobilePeeking = !this.mobilePeeking;
           this.render();
         },
+        onToggleIoMasksOnBack: () => {
+          this.ioMasksHiddenOnBack = !this.ioMasksHiddenOnBack;
+          this.render();
+        },
         onFlip: () => this.flipCard(),
         onStudyModeChange: (mode: StudyCardMode) => {
+          const prevCardId = this.getCurrentCard()?.id;
           this.applyAndPersistPreferences({ ...this.preferences, studyMode: mode });
+          this.rebuildQueue(prevCardId);
+          this.render();
         },
+        onIoRevealModeChange: (ioMode: IoRevealMode) => {
+          this.applyAndPersistPreferences({ ...this.preferences, ioRevealMode: ioMode });
+        },
+        onEditMasks: (c) => this.openMaskEditorForCard(c),
         onGrade: (box, fromGesture) => void this.gradeCurrentCard(box, fromGesture),
         onManualMove: (box) => void this.manualMoveCurrentCard(box),
         onUndo: () => void this.undoLastAction(),

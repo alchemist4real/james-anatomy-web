@@ -2,6 +2,7 @@ import type {
   FlipDisplayMode,
   FontFamilyId,
   FontScaleId,
+  IoRevealMode,
   StudyCardMode,
   ThemePaletteId,
   UserPreferences,
@@ -41,12 +42,19 @@ export interface StudyModeOption {
   hint: string;
 }
 
+export interface IoRevealOption {
+  id: IoRevealMode;
+  label: string;
+  hint: string;
+}
+
 export const DEFAULT_PREFERENCES: UserPreferences = {
   palette: 'crimson',
   fontFamily: 'sans',
   fontScale: 'normal',
   flipMode: 'side-by-side',
   studyMode: 'image_occlusion',
+  ioRevealMode: 'hide_all_guess_one',
 };
 
 export const PALETTE_OPTIONS: ReadonlyArray<PaletteOption> = [
@@ -111,11 +119,17 @@ export const STUDY_MODE_OPTIONS: ReadonlyArray<StudyModeOption> = [
   { id: 'basic', label: 'Basic Card', hint: 'Prompt first, plate & answers on back' },
 ];
 
+export const IO_REVEAL_OPTIONS: ReadonlyArray<IoRevealOption> = [
+  { id: 'hide_all_guess_one', label: 'Hide All, Guess One', hint: 'Hide all masks, highlight active target' },
+  { id: 'hide_one_guess_one', label: 'Hide One, Guess One', hint: 'Hide only the active target mask' },
+];
+
 const VALID_PALETTES = new Set<ThemePaletteId>(PALETTE_OPTIONS.map((o) => o.id));
 const VALID_FONTS = new Set<FontFamilyId>(FONT_OPTIONS.map((o) => o.id));
 const VALID_SCALES = new Set<FontScaleId>(SCALE_OPTIONS.map((o) => o.id));
 const VALID_FLIPS = new Set<FlipDisplayMode>(FLIP_MODE_OPTIONS.map((o) => o.id));
 const VALID_STUDY_MODES = new Set<StudyCardMode>(STUDY_MODE_OPTIONS.map((o) => o.id));
+const VALID_IO_REVEAL_MODES = new Set<IoRevealMode>(IO_REVEAL_OPTIONS.map((o) => o.id));
 
 export function normalizePreferences(raw?: Partial<UserPreferences> | null): UserPreferences {
   if (!raw || typeof raw !== 'object') {
@@ -133,6 +147,10 @@ export function normalizePreferences(raw?: Partial<UserPreferences> | null): Use
       raw.studyMode && VALID_STUDY_MODES.has(raw.studyMode)
         ? raw.studyMode
         : DEFAULT_PREFERENCES.studyMode,
+    ioRevealMode:
+      raw.ioRevealMode && VALID_IO_REVEAL_MODES.has(raw.ioRevealMode)
+        ? raw.ioRevealMode
+        : DEFAULT_PREFERENCES.ioRevealMode,
   };
 }
 
@@ -167,6 +185,7 @@ export function applyPreferencesToDom(prefs: UserPreferences): void {
   root.dataset.scale = normalized.fontScale;
   root.dataset.flip = normalized.flipMode;
   root.dataset.studyMode = normalized.studyMode ?? 'image_occlusion';
+  root.dataset.ioReveal = normalized.ioRevealMode ?? 'hide_all_guess_one';
 
   const paletteMeta = PALETTE_OPTIONS.find((p) => p.id === normalized.palette);
   if (paletteMeta) {
