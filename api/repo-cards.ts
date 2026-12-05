@@ -93,13 +93,16 @@ async function readCardsFile(repo: string, branch: string, token: string): Promi
       cache: 'no-store',
     });
     if (rawRes.ok) {
-      const parsed = (await rawRes.json()) as CustomCardRecord[];
+      const txt = (await rawRes.text()).replace(/^\uFEFF/, '').trim() || '[]';
+      const parsed = JSON.parse(txt) as CustomCardRecord[];
       return { cards: Array.isArray(parsed) ? parsed : [], sha: null };
     }
     throw new Error(`Failed reading storage repo (${res.status})`);
   }
   const data = (await res.json()) as { content?: string; sha?: string };
-  const decoded = data.content ? Buffer.from(data.content.replace(/\n/g, ''), 'base64').toString('utf8') : '[]';
+  const decoded = data.content
+    ? Buffer.from(data.content.replace(/\n/g, ''), 'base64').toString('utf8').replace(/^\uFEFF/, '').trim() || '[]'
+    : '[]';
   const cards = JSON.parse(decoded) as CustomCardRecord[];
   return { cards: Array.isArray(cards) ? cards : [], sha: data.sha ?? null };
 }
