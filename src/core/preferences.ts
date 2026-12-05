@@ -2,6 +2,7 @@ import type {
   FlipDisplayMode,
   FontFamilyId,
   FontScaleId,
+  StudyCardMode,
   ThemePaletteId,
   UserPreferences,
 } from '../types';
@@ -34,11 +35,18 @@ export interface FlipModeOption {
   hint: string;
 }
 
+export interface StudyModeOption {
+  id: StudyCardMode;
+  label: string;
+  hint: string;
+}
+
 export const DEFAULT_PREFERENCES: UserPreferences = {
   palette: 'crimson',
   fontFamily: 'sans',
   fontScale: 'normal',
   flipMode: 'side-by-side',
+  studyMode: 'image_occlusion',
 };
 
 export const PALETTE_OPTIONS: ReadonlyArray<PaletteOption> = [
@@ -98,10 +106,16 @@ export const FLIP_MODE_OPTIONS: ReadonlyArray<FlipModeOption> = [
   { id: 'single-side', label: 'Single Side', hint: 'Flip card in place' },
 ];
 
+export const STUDY_MODE_OPTIONS: ReadonlyArray<StudyModeOption> = [
+  { id: 'image_occlusion', label: 'Image Occlusion', hint: 'Plate first, identify numbers' },
+  { id: 'basic', label: 'Basic Card', hint: 'Prompt first, plate & answers on back' },
+];
+
 const VALID_PALETTES = new Set<ThemePaletteId>(PALETTE_OPTIONS.map((o) => o.id));
 const VALID_FONTS = new Set<FontFamilyId>(FONT_OPTIONS.map((o) => o.id));
 const VALID_SCALES = new Set<FontScaleId>(SCALE_OPTIONS.map((o) => o.id));
 const VALID_FLIPS = new Set<FlipDisplayMode>(FLIP_MODE_OPTIONS.map((o) => o.id));
+const VALID_STUDY_MODES = new Set<StudyCardMode>(STUDY_MODE_OPTIONS.map((o) => o.id));
 
 export function normalizePreferences(raw?: Partial<UserPreferences> | null): UserPreferences {
   if (!raw || typeof raw !== 'object') {
@@ -115,6 +129,10 @@ export function normalizePreferences(raw?: Partial<UserPreferences> | null): Use
       raw.fontScale && VALID_SCALES.has(raw.fontScale) ? raw.fontScale : DEFAULT_PREFERENCES.fontScale,
     flipMode:
       raw.flipMode && VALID_FLIPS.has(raw.flipMode) ? raw.flipMode : DEFAULT_PREFERENCES.flipMode,
+    studyMode:
+      raw.studyMode && VALID_STUDY_MODES.has(raw.studyMode)
+        ? raw.studyMode
+        : DEFAULT_PREFERENCES.studyMode,
   };
 }
 
@@ -148,6 +166,7 @@ export function applyPreferencesToDom(prefs: UserPreferences): void {
   root.dataset.font = normalized.fontFamily;
   root.dataset.scale = normalized.fontScale;
   root.dataset.flip = normalized.flipMode;
+  root.dataset.studyMode = normalized.studyMode ?? 'image_occlusion';
 
   const paletteMeta = PALETTE_OPTIONS.find((p) => p.id === normalized.palette);
   if (paletteMeta) {

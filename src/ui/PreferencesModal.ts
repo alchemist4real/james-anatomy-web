@@ -2,6 +2,7 @@ import type {
   FlipDisplayMode,
   FontFamilyId,
   FontScaleId,
+  StudyCardMode,
   ThemePaletteId,
   UserPreferences,
 } from '../types';
@@ -12,6 +13,7 @@ import {
   FONT_OPTIONS,
   PALETTE_OPTIONS,
   SCALE_OPTIONS,
+  STUDY_MODE_OPTIONS,
 } from '../core/preferences';
 import { UI_ICONS } from './icons';
 
@@ -356,6 +358,27 @@ export function openPreferencesModal(opts: PreferencesModalOptions): () => void 
             }).join('')}
           </div>
         </div>
+
+        <div>
+          <span class="ja-pref-section-lbl">Study Question Mode</span>
+          <div class="ja-flip-grid" role="radiogroup" aria-label="Study Question Mode">
+            ${STUDY_MODE_OPTIONS.map((m) => {
+              const active = (current.studyMode ?? 'image_occlusion') === m.id;
+              return `
+                <button
+                  type="button"
+                  class="ja-flip-card ${active ? 'active' : ''}"
+                  data-pref-study-mode="${escapeHtml(m.id)}"
+                >
+                  <span style="min-width:0;">
+                    <span style="display:block;font-size:12px;font-weight:700;color:var(--ink);">${escapeHtml(m.label)}</span>
+                    <span style="display:block;font-size:10.5px;color:var(--ink-muted);">${escapeHtml(m.hint)}</span>
+                  </span>
+                </button>
+              `;
+            }).join('')}
+          </div>
+        </div>
       </div>
     </div>
     <div class="modal-footer" style="justify-content:space-between;">
@@ -378,6 +401,12 @@ export function openPreferencesModal(opts: PreferencesModalOptions): () => void 
     });
     cardEl.querySelectorAll<HTMLButtonElement>('[data-pref-flip]').forEach((btn) => {
       btn.classList.toggle('active', btn.dataset.prefFlip === current.flipMode);
+    });
+    cardEl.querySelectorAll<HTMLButtonElement>('[data-pref-study-mode]').forEach((btn) => {
+      btn.classList.toggle(
+        'active',
+        btn.dataset.prefStudyMode === (current.studyMode ?? 'image_occlusion'),
+      );
     });
 
     const previewEl = cardEl.querySelector<HTMLElement>('#pref-preview-sample');
@@ -421,6 +450,12 @@ export function openPreferencesModal(opts: PreferencesModalOptions): () => void 
   cardEl.querySelectorAll<HTMLButtonElement>('[data-pref-flip]').forEach((btn) => {
     btn.addEventListener('click', () => {
       applyPatch({ flipMode: btn.dataset.prefFlip as FlipDisplayMode });
+    });
+  });
+
+  cardEl.querySelectorAll<HTMLButtonElement>('[data-pref-study-mode]').forEach((btn) => {
+    btn.addEventListener('click', () => {
+      applyPatch({ studyMode: btn.dataset.prefStudyMode as StudyCardMode });
     });
   });
 

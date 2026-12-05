@@ -140,6 +140,7 @@ interface LocalPreferences {
   fontFamily: 'sans' | 'serif' | 'mono' | 'rounded';
   fontScale: 'compact' | 'normal' | 'large' | 'xlarge';
   flipMode: 'side-by-side' | 'single-side';
+  studyMode?: 'image_occlusion' | 'basic';
 }
 
 interface LocalDailyActivity {
@@ -157,6 +158,8 @@ interface LocalLeitnerState {
   streak: number;
   lapses: number;
   totalReviews: number;
+  easeFactor?: number;
+  intervalDays?: number;
 }
 
 interface LocalPrivateCard {
@@ -194,11 +197,13 @@ function localAccountsPlugin(): Plugin {
     fontFamily: 'sans',
     fontScale: 'normal',
     flipMode: 'side-by-side',
+    studyMode: 'image_occlusion',
   };
   const PALETTES = new Set<LocalPreferences['palette']>(['crimson', 'obsidian', 'navy', 'forest', 'editorial_light']);
   const FONT_FAMILIES = new Set<LocalPreferences['fontFamily']>(['sans', 'serif', 'mono', 'rounded']);
   const FONT_SCALES = new Set<LocalPreferences['fontScale']>(['compact', 'normal', 'large', 'xlarge']);
   const FLIP_MODES = new Set<LocalPreferences['flipMode']>(['side-by-side', 'single-side']);
+  const STUDY_MODES = new Set<NonNullable<LocalPreferences['studyMode']>>(['image_occlusion', 'basic']);
 
   const ensureSim = () => {
     fs.mkdirSync(simUsersDir, { recursive: true });
@@ -252,6 +257,14 @@ function localAccountsPlugin(): Plugin {
       typeof obj.lastReviewedAt === 'number' && Number.isFinite(obj.lastReviewedAt)
         ? obj.lastReviewedAt
         : null;
+    const easeFactor =
+      typeof obj.easeFactor === 'number' && Number.isFinite(obj.easeFactor)
+        ? Math.min(3.5, Math.max(1.3, +obj.easeFactor.toFixed(2)))
+        : undefined;
+    const intervalDays =
+      typeof obj.intervalDays === 'number' && Number.isFinite(obj.intervalDays) && obj.intervalDays >= 1
+        ? Math.min(365, Math.round(obj.intervalDays))
+        : undefined;
     return {
       box,
       nextReviewAt,
@@ -259,6 +272,8 @@ function localAccountsPlugin(): Plugin {
       streak: clampNonNegInt(obj.streak, 100000),
       lapses: clampNonNegInt(obj.lapses, 100000),
       totalReviews: clampNonNegInt(obj.totalReviews, 1000000),
+      ...(easeFactor !== undefined ? { easeFactor } : {}),
+      ...(intervalDays !== undefined ? { intervalDays } : {}),
     };
   };
 
@@ -273,6 +288,10 @@ function localAccountsPlugin(): Plugin {
         current && FONT_SCALES.has(current.fontScale) ? current.fontScale : DEFAULT_PREFS.fontScale,
       flipMode:
         current && FLIP_MODES.has(current.flipMode) ? current.flipMode : DEFAULT_PREFS.flipMode,
+      studyMode:
+        current?.studyMode && STUDY_MODES.has(current.studyMode)
+          ? current.studyMode
+          : DEFAULT_PREFS.studyMode,
     };
     if (!patch || typeof patch !== 'object' || Array.isArray(patch)) return base;
     const p = patch as Record<string, unknown>;
@@ -293,6 +312,12 @@ function localAccountsPlugin(): Plugin {
     }
     if (typeof p.flipMode === 'string' && FLIP_MODES.has(p.flipMode as LocalPreferences['flipMode'])) {
       base.flipMode = p.flipMode as LocalPreferences['flipMode'];
+    }
+    if (
+      typeof p.studyMode === 'string' &&
+      STUDY_MODES.has(p.studyMode as NonNullable<LocalPreferences['studyMode']>)
+    ) {
+      base.studyMode = p.studyMode as NonNullable<LocalPreferences['studyMode']>;
     }
     return base;
   };

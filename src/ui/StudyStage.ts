@@ -1,5 +1,6 @@
-import type { Card, FlipDisplayMode, MasteryBox, StudyFace, TaxonomyData } from '../types';
+import type { Card, FlipDisplayMode, MasteryBox, StudyCardMode, StudyFace, TaxonomyData } from '../types';
 import { escapeHtml } from '../core/dom';
+import { previewGradeIntervals } from '../core/leitner';
 import { resolveCardImageSrc, resolveMountFallbackUrl } from '../core/assetResolver';
 import { UI_ICONS } from './icons';
 
@@ -7,6 +8,7 @@ export interface StudyStageProps {
   card: Card | null;
   face: StudyFace;
   flipMode?: FlipDisplayMode;
+  studyMode?: StudyCardMode;
   queueIndex: number;
   queueLength: number;
   canUndo: boolean;
@@ -20,6 +22,7 @@ export interface StudyStageProps {
   onZoomChange: (zoom: number, panX: number, panY: number) => void;
   onToggleMobilePeek: () => void;
   onFlip: () => void;
+  onStudyModeChange?: (mode: StudyCardMode) => void;
   onGrade: (box: MasteryBox, fromGesture?: boolean) => void;
   onManualMove: (box: MasteryBox) => void;
   onUndo: () => void;
@@ -69,6 +72,13 @@ export function renderStudyStage(container: HTMLElement, props: StudyStageProps)
     (document.documentElement.getAttribute('data-flip') === 'single-side'
       ? 'single-side'
       : 'side-by-side');
+  const studyMode: StudyCardMode =
+    props.studyMode ??
+    (document.documentElement.getAttribute('data-study-mode') === 'basic'
+      ? 'basic'
+      : 'image_occlusion');
+
+  const gradePreviews = previewGradeIntervals(card.leitner);
 
   const isFreshStudyMount = !container.querySelector('.study-stage');
   const isFlipTransition = lastRenderedCardId === card.id && lastRenderedFace !== props.face;
@@ -249,6 +259,43 @@ export function renderStudyStage(container: HTMLElement, props: StudyStageProps)
     `;
   };
 
+  const renderFrontBasic = () => {
+    const labelCount = card.back.labelAnswers.length;
+    const cuesHtml =
+      labelCount > 0
+        ? `<div class="basic-cues-row">
+            ${card.back.labelAnswers
+              .slice(0, 12)
+              .map(
+                (l) =>
+                  `<span class="badge badge-muted tabular">#${escapeHtml(l.key)}</span>`,
+              )
+              .join('')}
+            ${labelCount > 12 ? `<span class="badge badge-muted tabular">+${labelCount - 12} more</span>` : ''}
+          </div>`
+        : '';
+
+    return `
+      <div class="front-viewer ${faceSwapClass}" id="front-basic-pane">
+        <div class="text-front-card basic-front-card">
+          <div style="display:flex;align-items:center;justify-content:center;gap:6px;flex-wrap:wrap;margin-bottom:8px;">
+            <span class="badge badge-crimson">Basic Card</span>
+            <span class="badge badge-ochre">${escapeHtml(covLabel)}</span>
+            ${card.atlasPlateRef ? `<span class="badge badge-muted">${escapeHtml(card.atlasPlateRef)}</span>` : ''}
+          </div>
+          <h2>${escapeHtml(card.back.titleTa2Converted)}</h2>
+          <p class="basic-front-sub">${escapeHtml(card.front.textPrompt || card.back.titleSourceEn)}</p>
+          ${
+            labelCount > 0
+              ? `<p class="basic-front-prompt">Recall <strong>${labelCount} numbered anatomical structures</strong> for this topic, then tap to reveal the Netter plate and TA2 answers.</p>`
+              : `<p class="basic-front-prompt">Recall key TA2 landmarks, relations, and clinical notes, then tap to flip.</p>`
+          }
+          ${cuesHtml}
+        </div>
+      </div>
+    `;
+  };
+
   container.innerHTML = `
     <div class="study-micro-header">
       <div class="micro-left">
@@ -260,6 +307,10 @@ export function renderStudyStage(container: HTMLElement, props: StudyStageProps)
       </div>
 
       <div class="micro-right">
+        <div class="study-mode-pill" role="group" aria-label="Study Mode">
+          <button type="button" class="mode-toggle-btn ${studyMode === 'image_occlusion' ? 'active' : ''}" data-set-study-mode="image_occlusion" title="Image Occlusion Mode (Plate on Front)">IO</button>
+          <button type="button" class="mode-toggle-btn ${studyMode === 'basic' ? 'active' : ''}" data-set-study-mode="basic" title="Basic Flashcard Mode (Text Prompt on Front)">Basic</button>
+        </div>
         <div class="manual-move-pill" role="group" aria-label="Move Mastery Box">
           <button type="button" class="move-btn ${card.leitner.box === 1 ? 'active' : ''}" data-move-box="1" title="Move to Box 1 · Unseen" aria-label="Move to Box 1 Unseen"><span class="dot dot-1"></span><span class="move-txt-full">Unseen</span><span class="move-txt-short">1</span></button>
           <button type="button" class="move-btn ${card.leitner.box === 2 ? 'active' : ''}" data-move-box="2" title="Move to Box 2 · Partial" aria-label="Move to Box 2 Partial"><span class="dot dot-2"></span><span class="move-txt-full">Partial</span><span class="move-txt-short">2</span></button>
@@ -272,11 +323,13 @@ export function renderStudyStage(container: HTMLElement, props: StudyStageProps)
     </div>
 
     <main class="study-stage ${isFreshStudyMount ? 'ja-view-enter' : ''}">
-      <div class="${surfaceClasses}" id="ja-card-surface" data-flip="${flipMode}" title="${props.face === 'front' ? 'Tap card to flip · Swipe → Mastered / ← Partial / ↑ Again' : 'Tap card to flip back · Swipe → Mastered / ← Partial / ↑ Again'}">
+      <div class="${surfaceClasses}" id="ja-card-surface" data-flip="${flipMode}" data-study-mode="${studyMode}" title="${props.face === 'front' ? 'Tap card to flip · Swipe → Mastered / ← Partial / ↑ Again' : 'Tap card to flip back · Swipe → Mastered / ← Partial / ↑ Again'}">
         <div id="ja-swipe-stamp" class="swipe-stamp" aria-hidden="true"></div>
         ${
           props.face === 'front'
-            ? renderImagePane('front-pane', ['front-viewer', faceSwapClass].filter(Boolean).join(' '))
+            ? studyMode === 'basic'
+              ? renderFrontBasic()
+              : renderImagePane('front-pane', ['front-viewer', faceSwapClass].filter(Boolean).join(' '))
             : `<div class="${['back-layout', faceSwapClass].filter(Boolean).join(' ')}">
                 ${renderImagePane('back-pane', `back-image-pane ${props.mobilePeeking ? 'mobile-peeking' : ''}`)}
                 ${renderBackAnswers()}
@@ -292,9 +345,9 @@ export function renderStudyStage(container: HTMLElement, props: StudyStageProps)
       ${
         props.face === 'front'
           ? `<span class="dock-hint-pill" id="ja-dock-hint">Tap card to flip · Swipe → Mastered · ← Partial · ↑ Again</span>`
-          : `<button type="button" class="dock-btn grade-2" data-grade="2" title="Partial (2 / Swipe Left)">${UI_ICONS.arrowLeft}<span>Partial</span></button>
-             <button type="button" class="dock-btn grade-1" data-grade="1" title="Again (1 / Swipe Up)">${UI_ICONS.arrowUp}<span>Again</span></button>
-             <button type="button" class="dock-btn grade-3" data-grade="3" title="Mastered (3 / Swipe Right)"><span>Mastered</span>${UI_ICONS.arrowRight}</button>`
+          : `<button type="button" class="dock-btn grade-2" data-grade="2" title="Partial · Next review in ${gradePreviews[2]} (2 / Swipe Left)">${UI_ICONS.arrowLeft}<span>Partial</span><span class="dock-int tabular">${gradePreviews[2]}</span></button>
+             <button type="button" class="dock-btn grade-1" data-grade="1" title="Again · Repeat in session & ${gradePreviews[1]} (1 / Swipe Up)">${UI_ICONS.arrowUp}<span>Again</span><span class="dock-int tabular">${gradePreviews[1]}</span></button>
+             <button type="button" class="dock-btn grade-3" data-grade="3" title="Mastered · Next review in ${gradePreviews[3]} (3 / Swipe Right)"><span>Mastered</span><span class="dock-int tabular">${gradePreviews[3]}</span>${UI_ICONS.arrowRight}</button>`
       }
     </footer>
   `;
@@ -655,6 +708,12 @@ export function renderStudyStage(container: HTMLElement, props: StudyStageProps)
   container.querySelectorAll<HTMLButtonElement>('[data-move-box]').forEach((btn) => {
     btn.addEventListener('click', () => {
       props.onManualMove(Number(btn.dataset.moveBox) as MasteryBox);
+    });
+  });
+
+  container.querySelectorAll<HTMLButtonElement>('[data-set-study-mode]').forEach((btn) => {
+    btn.addEventListener('click', () => {
+      props.onStudyModeChange?.(btn.dataset.setStudyMode as StudyCardMode);
     });
   });
 

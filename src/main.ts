@@ -12,6 +12,7 @@ import type {
   MasteryBox,
   MountConfig,
   SessionStats,
+  StudyCardMode,
   StudyFace,
   TaxonomyData,
   UnsoedBlokId,
@@ -36,6 +37,7 @@ import {
   gradeLeitner,
   manualMoveLeitner,
   requeueCardInSession,
+  sortCardsForStudyQueue,
 } from './core/leitner';
 import { UndoStack } from './core/undo';
 import { createDefaultFilter, filterCards } from './core/filter';
@@ -154,6 +156,8 @@ class JamesAnatomyApp {
 
   private lastGradedTs = 0;
   private undoStack = new UndoStack();
+  private sessionAgainCounts = new Map<string, number>();
+  private static readonly MAX_SESSION_RETRIES = 2;
   private sessionStats: SessionStats = {
     belum: 0,
     setengah: 0,
@@ -658,13 +662,26 @@ class JamesAnatomyApp {
     }
   }
 
+  private applyAndPersistPreferences(next: UserPreferences): void {
+    const clean = normalizePreferences(next);
+    this.preferences = clean;
+    saveLocalPreferences(clean);
+    applyPreferencesToDom(clean);
+    if (this.account) {
+      this.pendingPrefsSync = clean;
+      this.scheduleAccountSync(350);
+    }
+    this.render();
+  }
+
   private applyLivePreferencesFromAccount(prefs: UserPreferences): void {
     const clean = normalizePreferences(prefs);
     if (
       clean.palette === this.preferences.palette &&
       clean.fontFamily === this.preferences.fontFamily &&
       clean.fontScale === this.preferences.fontScale &&
-      clean.flipMode === this.preferences.flipMode
+      clean.flipMode === this.preferences.flipMode &&
+      clean.studyMode === this.preferences.studyMode
     ) {
       return;
     }
@@ -786,9 +803,9 @@ class JamesAnatomyApp {
   }
 
   private rebuildQueue(preserveCardId?: string): void {
-    const matching = filterCards(this.cards, this.filter);
-    matching.sort((a, b) => a.leitner.box - b.leitner.box);
+    const matching = sortCardsForStudyQueue(filterCards(this.cards, this.filter));
     this.queue = matching.map((c) => c.id);
+    this.sessionAgainCounts.clear();
     if (preserveCardId) {
       const idx = this.queue.indexOf(preserveCardId);
       this.queueIndex = idx >= 0 ? idx : 0;
@@ -869,6 +886,7 @@ class JamesAnatomyApp {
       previousSessionStats: structuredClone(this.sessionStats),
       previousQueue: [...this.queue],
       previousQueueIndex: this.queueIndex,
+      previousSessionAgainCounts: Object.fromEntries(this.sessionAgainCounts),
       timestamp: now,
     });
 
@@ -890,19 +908,37 @@ class JamesAnatomyApp {
     }
 
     this.sessionStats.reviewedIds.push(card.id);
+    let advancedByMove = false;
     if (box === 1) {
       this.sessionStats.belum++;
       if (!this.sessionStats.failedCardIds.includes(card.id)) {
         this.sessionStats.failedCardIds.push(card.id);
       }
-      this.queue = requeueCardInSession(this.queue, this.queueIndex, card.id);
+      const nextRetries = (this.sessionAgainCounts.get(card.id) ?? 0) + 1;
+      this.sessionAgainCounts.set(card.id, nextRetries);
+      if (nextRetries <= JamesAnatomyApp.MAX_SESSION_RETRIES) {
+        const movedQueue = requeueCardInSession(
+          this.queue,
+          this.queueIndex,
+          card.id,
+          nextRetries === 1 ? 4 : 8,
+        );
+        if (movedQueue) {
+          this.queue = movedQueue;
+          advancedByMove = true;
+        }
+      } else {
+        showToast('Kept in Box 1 · max session retries reached.');
+      }
     } else if (box === 2) {
       this.sessionStats.setengah++;
     } else {
       this.sessionStats.hafal++;
     }
 
-    this.queueIndex++;
+    if (!advancedByMove) {
+      this.queueIndex++;
+    }
     if (this.queueIndex >= this.queue.length) {
       showToast('Session complete! Restarting active queue.');
       this.rebuildQueue();
@@ -974,6 +1010,9 @@ class JamesAnatomyApp {
     this.sessionStats = structuredClone(snap.previousSessionStats);
     this.queue = [...snap.previousQueue];
     this.queueIndex = snap.previousQueueIndex;
+    if (snap.previousSessionAgainCounts) {
+      this.sessionAgainCounts = new Map(Object.entries(snap.previousSessionAgainCounts));
+    }
     this.face = 'back';
     this.zoom = 1;
     this.panX = 0;
@@ -1487,14 +1526,7 @@ class JamesAnatomyApp {
       openPreferencesModal({
         preferences: this.preferences,
         onChange: (next) => {
-          this.preferences = next;
-          saveLocalPreferences(next);
-          applyPreferencesToDom(next);
-          if (this.account) {
-            this.pendingPrefsSync = next;
-            this.scheduleAccountSync(350);
-          }
-          this.render();
+          this.applyAndPersistPreferences(next);
         },
         onClose,
       }),
@@ -1853,10 +1885,10 @@ class JamesAnatomyApp {
             patch.searchQuery !== undefined && Object.keys(patch).length === 1;
           this.filter = { ...this.filter, ...patch };
           if (isSearchOnly) {
-            const matching = filterCards(this.cards, this.filter);
-            matching.sort((a, b) => a.leitner.box - b.leitner.box);
+            const matching = sortCardsForStudyQueue(filterCards(this.cards, this.filter));
             this.queue = matching.map((c) => c.id);
             this.queueIndex = 0;
+            this.sessionAgainCounts.clear();
             updateCatalogSearchInPlace(this.mainEl, buildCatalogProps());
             return;
           }
@@ -1886,6 +1918,7 @@ class JamesAnatomyApp {
         card: this.getCurrentCard(),
         face: this.face,
         flipMode: this.preferences.flipMode,
+        studyMode: this.preferences.studyMode ?? 'image_occlusion',
         queueIndex: this.queueIndex,
         queueLength: this.queue.length,
         canUndo: !this.undoStack.isEmpty(),
@@ -1913,6 +1946,9 @@ class JamesAnatomyApp {
           this.render();
         },
         onFlip: () => this.flipCard(),
+        onStudyModeChange: (mode: StudyCardMode) => {
+          this.applyAndPersistPreferences({ ...this.preferences, studyMode: mode });
+        },
         onGrade: (box, fromGesture) => void this.gradeCurrentCard(box, fromGesture),
         onManualMove: (box) => void this.manualMoveCurrentCard(box),
         onUndo: () => void this.undoLastAction(),

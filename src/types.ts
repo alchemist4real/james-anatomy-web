@@ -57,6 +57,8 @@ export interface LeitnerState {
   streak: number;
   lapses: number;
   totalReviews: number;
+  easeFactor?: number;
+  intervalDays?: number;
 }
 
 export type CardOrigin = 'builtin' | 'custom' | 'private';
@@ -197,6 +199,7 @@ export interface UndoSnapshot {
   previousSessionStats: SessionStats;
   previousQueue: string[];
   previousQueueIndex: number;
+  previousSessionAgainCounts?: Record<string, number>;
   timestamp: number;
 }
 
@@ -204,6 +207,7 @@ export type ThemePaletteId = 'crimson' | 'obsidian' | 'navy' | 'forest' | 'edito
 export type FontFamilyId = 'sans' | 'serif' | 'mono' | 'rounded';
 export type FontScaleId = 'compact' | 'normal' | 'large' | 'xlarge';
 export type FlipDisplayMode = 'side-by-side' | 'single-side';
+export type StudyCardMode = 'image_occlusion' | 'basic';
 export type UserRole = 'user' | 'admin';
 
 export interface UserPreferences {
@@ -211,6 +215,7 @@ export interface UserPreferences {
   fontFamily: FontFamilyId;
   fontScale: FontScaleId;
   flipMode: FlipDisplayMode;
+  studyMode?: StudyCardMode;
 }
 
 export interface DailyActivityRecord {

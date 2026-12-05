@@ -71,6 +71,8 @@ export interface LeitnerState {
   streak: number;
   lapses: number;
   totalReviews: number;
+  easeFactor?: number;
+  intervalDays?: number;
 }
 
 export interface Card {
@@ -110,6 +112,7 @@ export type ThemePaletteId = 'crimson' | 'obsidian' | 'navy' | 'forest' | 'edito
 export type FontFamilyId = 'sans' | 'serif' | 'mono' | 'rounded';
 export type FontScaleId = 'compact' | 'normal' | 'large' | 'xlarge';
 export type FlipDisplayMode = 'side-by-side' | 'single-side';
+export type StudyCardMode = 'image_occlusion' | 'basic';
 export type UserRole = 'user' | 'admin';
 
 export interface UserPreferences {
@@ -117,6 +120,7 @@ export interface UserPreferences {
   fontFamily: FontFamilyId;
   fontScale: FontScaleId;
   flipMode: FlipDisplayMode;
+  studyMode?: StudyCardMode;
 }
 
 export interface DailyActivityRecord {
@@ -191,12 +195,14 @@ const DEFAULT_PREFERENCES: UserPreferences = {
   fontFamily: 'sans',
   fontScale: 'normal',
   flipMode: 'side-by-side',
+  studyMode: 'image_occlusion',
 };
 
 const PALETTES = new Set<ThemePaletteId>(['crimson', 'obsidian', 'navy', 'forest', 'editorial_light']);
 const FONT_FAMILIES = new Set<FontFamilyId>(['sans', 'serif', 'mono', 'rounded']);
 const FONT_SCALES = new Set<FontScaleId>(['compact', 'normal', 'large', 'xlarge']);
 const FLIP_MODES = new Set<FlipDisplayMode>(['side-by-side', 'single-side']);
+const STUDY_MODES = new Set<StudyCardMode>(['image_occlusion', 'basic']);
 
 function getConfig(): AccountRepoConfig {
   return {
@@ -292,6 +298,14 @@ function sanitizeLeitnerState(raw: unknown): LeitnerState | null {
     typeof obj.lastReviewedAt === 'number' && Number.isFinite(obj.lastReviewedAt)
       ? obj.lastReviewedAt
       : null;
+  const easeFactor =
+    typeof obj.easeFactor === 'number' && Number.isFinite(obj.easeFactor)
+      ? Math.min(3.5, Math.max(1.3, +obj.easeFactor.toFixed(2)))
+      : undefined;
+  const intervalDays =
+    typeof obj.intervalDays === 'number' && Number.isFinite(obj.intervalDays) && obj.intervalDays >= 1
+      ? Math.min(365, Math.round(obj.intervalDays))
+      : undefined;
   return {
     box,
     nextReviewAt,
@@ -299,6 +313,8 @@ function sanitizeLeitnerState(raw: unknown): LeitnerState | null {
     streak: clampNonNegInt(obj.streak, 100000),
     lapses: clampNonNegInt(obj.lapses, 100000),
     totalReviews: clampNonNegInt(obj.totalReviews, 1000000),
+    ...(easeFactor !== undefined ? { easeFactor } : {}),
+    ...(intervalDays !== undefined ? { intervalDays } : {}),
   };
 }
 
@@ -313,6 +329,10 @@ function mergePreferences(current: UserPreferences | undefined, patch: unknown):
       current && FONT_SCALES.has(current.fontScale) ? current.fontScale : DEFAULT_PREFERENCES.fontScale,
     flipMode:
       current && FLIP_MODES.has(current.flipMode) ? current.flipMode : DEFAULT_PREFERENCES.flipMode,
+    studyMode:
+      current?.studyMode && STUDY_MODES.has(current.studyMode)
+        ? current.studyMode
+        : DEFAULT_PREFERENCES.studyMode,
   };
   if (!patch || typeof patch !== 'object' || Array.isArray(patch)) {
     return base;
@@ -329,6 +349,9 @@ function mergePreferences(current: UserPreferences | undefined, patch: unknown):
   }
   if (typeof p.flipMode === 'string' && FLIP_MODES.has(p.flipMode as FlipDisplayMode)) {
     base.flipMode = p.flipMode as FlipDisplayMode;
+  }
+  if (typeof p.studyMode === 'string' && STUDY_MODES.has(p.studyMode as StudyCardMode)) {
+    base.studyMode = p.studyMode as StudyCardMode;
   }
   return base;
 }
