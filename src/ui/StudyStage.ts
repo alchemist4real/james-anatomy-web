@@ -148,42 +148,78 @@ export function renderStudyStage(container: HTMLElement, props: StudyStageProps)
   const activeImg = hasImages ? card.front.images[activeImageIndex] : null;
   const masksOnImage = allMasks.filter((m) => m.imageIndex === activeImageIndex);
 
+  const resolveMaskDisplayText = (mask: OcclusionMask): string => {
+    if (mask.answerText?.trim()) return mask.answerText.trim();
+    if (mask.labelKey) {
+      const matched = card.back.labelAnswers.find((l) => l.key === mask.labelKey);
+      if (matched) return matched.ta2LatinDisplay || matched.sourceTextEn || `#${mask.labelKey}`;
+      return `#${mask.labelKey}`;
+    }
+    return '';
+  };
+
   const renderMaskOverlays = () => {
     if (!isIoActive || masksOnImage.length === 0) return '';
-    if (props.face === 'back' && props.ioMasksHiddenOnBack) return '';
 
     return masksOnImage
       .map((mask) => {
         const isTarget = targetMaskSet.has(mask.id);
-        let stateClass = '';
-        let badge = '';
+        const maskX = mask.x;
+        const maskY = mask.y;
+        const maskW = mask.w;
+        const maskH = mask.h;
+        const centerX = maskX + maskW / 2;
+        const centerY = maskY + maskH / 2;
+        const baseStyle = `left:${(maskX * 100).toFixed(3)}%;top:${(maskY * 100).toFixed(3)}%;width:${(maskW * 100).toFixed(3)}%;height:${(maskH * 100).toFixed(3)}%;`;
 
         if (props.face === 'front') {
           if (isTarget) {
-            stateClass =
+            // Pure opaque Anki crimson box hiding underlying Netter numbers cleanly
+            const cls =
               ioRevealMode === 'hide_one_guess_one'
                 ? 'is-target is-occluded'
-                : 'is-target is-active-highlight';
-            badge = mask.labelKey ? `#${escapeHtml(mask.labelKey)}` : '?';
-          } else if (ioRevealMode === 'hide_all_guess_one') {
-            stateClass = 'is-occluded';
-          } else {
-            // HO-G1: non-target masks stay completely uncovered
-            return '';
+                : 'is-target is-ha-target';
+            return `<div class="io-mask ${cls}" style="${baseStyle}" data-mask-id="${escapeHtml(mask.id)}"></div>`;
           }
-        } else {
-          if (isTarget) {
-            stateClass = 'is-revealed';
-            badge = mask.labelKey ? `#${escapeHtml(mask.labelKey)}` : '';
-          } else if (ioRevealMode === 'hide_all_guess_one') {
-            stateClass = 'is-occluded is-back-dim';
-          } else {
-            return '';
+          if (ioRevealMode === 'hide_all_guess_one') {
+            return `<div class="io-mask is-occluded" style="${baseStyle}" data-mask-id="${escapeHtml(mask.id)}"></div>`;
           }
+          // HO-G1: non-target masks stay completely uncovered
+          return '';
         }
 
-        const style = `left:${(mask.x * 100).toFixed(3)}%;top:${(mask.y * 100).toFixed(3)}%;width:${(mask.w * 100).toFixed(3)}%;height:${(mask.h * 100).toFixed(3)}%;`;
-        return `<div class="io-mask ${stateClass}" style="${style}" data-mask-id="${escapeHtml(mask.id)}">${badge ? `<span class="io-mask-tag tabular">${badge}</span>` : ''}</div>`;
+        // Back face: reveal structure name text directly in-place on the diagram
+        if (isTarget) {
+          const text = resolveMaskDisplayText(mask);
+          if (!text) {
+            return `<div class="io-mask is-revealed" style="${baseStyle}" data-mask-id="${escapeHtml(mask.id)}"></div>`;
+          }
+
+          let anchorClass = 'anchor-center';
+          let pillStyle = `left:${(centerX * 100).toFixed(3)}%;top:${(centerY * 100).toFixed(3)}%;min-width:${(maskW * 100).toFixed(3)}%;min-height:${(maskH * 100).toFixed(3)}%;max-width:74%;`;
+          if (centerX >= 0.6) {
+            anchorClass = 'anchor-right';
+            const rightPct = Math.max(1, (1 - (maskX + maskW)) * 100);
+            const maxW = Math.min(82, (maskX + maskW) * 94);
+            pillStyle = `right:${rightPct.toFixed(3)}%;top:${(centerY * 100).toFixed(3)}%;min-width:${(maskW * 100).toFixed(3)}%;min-height:${(maskH * 100).toFixed(3)}%;max-width:${maxW.toFixed(1)}%;`;
+          } else if (centerX <= 0.4) {
+            anchorClass = 'anchor-left';
+            const leftPct = Math.max(1, maskX * 100);
+            const maxW = Math.min(82, (1 - maskX) * 94);
+            pillStyle = `left:${leftPct.toFixed(3)}%;top:${(centerY * 100).toFixed(3)}%;min-width:${(maskW * 100).toFixed(3)}%;min-height:${(maskH * 100).toFixed(3)}%;max-width:${maxW.toFixed(1)}%;`;
+          }
+
+          return `
+            <div class="io-mask is-revealed is-text-reveal ${anchorClass}" style="${pillStyle}" data-mask-id="${escapeHtml(mask.id)}" title="${escapeHtml(text)}">
+              <span class="io-reveal-text">${escapeHtml(text)}</span>
+            </div>
+          `;
+        }
+
+        if (!props.ioMasksHiddenOnBack && ioRevealMode === 'hide_all_guess_one') {
+          return `<div class="io-mask is-occluded is-back-dim" style="${baseStyle}" data-mask-id="${escapeHtml(mask.id)}"></div>`;
+        }
+        return '';
       })
       .join('');
   };
@@ -209,8 +245,8 @@ export function renderStudyStage(container: HTMLElement, props: StudyStageProps)
         ${paneId === 'back-pane' ? `<button type="button" class="btn mobile-close-peek" data-stop-flip="true" id="btn-close-peek">← Answers</button>` : ''}
         <div class="plate-toolbar" data-stop-flip="true">
           ${
-            isIoActive && props.face === 'back'
-              ? `<button type="button" class="btn" id="btn-toggle-io-masks" title="Toggle Occlusion Masks">${props.ioMasksHiddenOnBack ? 'Show Masks' : 'Uncover All'}</button>`
+            isIoActive && props.face === 'back' && ioRevealMode === 'hide_all_guess_one'
+              ? `<button type="button" class="btn" id="btn-toggle-io-masks" title="Toggle Occlusion Masks on Diagram">${props.ioMasksHiddenOnBack ? 'Hide Others' : 'Toggle Masks'}</button>`
               : ''
           }
           <button type="button" class="btn" id="${paneId}-zoom-out" title="Zoom Out" aria-label="Zoom Out">${UI_ICONS.minus}</button>
@@ -408,12 +444,14 @@ export function renderStudyStage(container: HTMLElement, props: StudyStageProps)
   };
 
   const targetHintLabel =
-    isIoActive && props.studyUnit?.labelKeys.length
-      ? `Guess #${props.studyUnit.labelKeys.join(', #')} (${ioRevealMode === 'hide_all_guess_one' ? 'HA-G1' : 'HO-G1'}) · Tap to reveal`
+    isIoActive
+      ? ioRevealMode === 'hide_all_guess_one'
+        ? 'Guess the crimson box (HA-G1) · Tap card to reveal label'
+        : 'Guess the covered label (HO-G1) · Tap card to reveal label'
       : 'Tap card to flip · Swipe → Mastered · ← Partial · ↑ Again';
 
   const unitLabelChip =
-    isIoActive && props.studyUnit?.labelKeys.length
+    isIoActive && props.face === 'back' && props.studyUnit?.labelKeys.length
       ? `<span class="badge badge-crimson tabular">#${escapeHtml(props.studyUnit.labelKeys.join('+'))}</span>`
       : '';
 

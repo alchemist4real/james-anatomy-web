@@ -618,6 +618,10 @@ class JamesAnatomyApp {
 
   private mergeRemoteAccountIntoApp(remoteAcct: UserAccountRecord): boolean {
     const prevQueueIds = new Set(this.queue);
+    const prevUnitId = this.getCurrentUnit()?.unitId;
+    const prevFace = this.face;
+    const prevPeeking = this.mobilePeeking;
+
     const changedDeck = this.applyAccountStateToMemory(remoteAcct, {
       overwriteUnlistedBuiltIns: false,
     });
@@ -629,10 +633,17 @@ class JamesAnatomyApp {
       if (modifiedPublic.length > 0) {
         void saveManyCardsToDb(modifiedPublic).catch(() => {});
       }
-      const currentId = this.getCurrentCard()?.id;
-      const nextMatching = filterCards(this.cards, this.filter);
-      if (nextMatching.length !== prevQueueIds.size) {
-        this.rebuildQueue(this.view === 'study' ? currentId : undefined);
+      const nextUnits = this.expandAndSortUnits(this.getMatchingCardsForQueue());
+      const unitSetChanged =
+        nextUnits.length !== prevQueueIds.size ||
+        nextUnits.some((u) => !prevQueueIds.has(u.unitId));
+      if (unitSetChanged) {
+        const currentCardId = this.getCurrentCard()?.id;
+        this.rebuildQueue(this.view === 'study' ? (prevUnitId ?? currentCardId) : undefined);
+        if (this.view === 'study' && prevUnitId && this.getCurrentUnit()?.unitId === prevUnitId) {
+          this.face = prevFace;
+          this.mobilePeeking = prevPeeking;
+        }
       }
     }
     return changedDeck;
@@ -704,7 +715,8 @@ class JamesAnatomyApp {
       clean.fontFamily === this.preferences.fontFamily &&
       clean.fontScale === this.preferences.fontScale &&
       clean.flipMode === this.preferences.flipMode &&
-      clean.studyMode === this.preferences.studyMode
+      clean.studyMode === this.preferences.studyMode &&
+      clean.ioRevealMode === this.preferences.ioRevealMode
     ) {
       return;
     }
@@ -728,7 +740,7 @@ class JamesAnatomyApp {
       if (remoteLeitner) {
         const localTs = c.leitner.lastReviewedAt ?? 0;
         const remoteTs = remoteLeitner.lastReviewedAt ?? 0;
-        if (opts.overwriteUnlistedBuiltIns || remoteTs >= localTs || c.leitner.box !== remoteLeitner.box) {
+        if (opts.overwriteUnlistedBuiltIns || remoteTs > localTs || c.leitner.box !== remoteLeitner.box) {
           c.leitner = structuredClone(remoteLeitner);
           structureChanged = true;
         }
@@ -759,7 +771,7 @@ class JamesAnatomyApp {
       const localSt = this.unitProgress[uid];
       const remoteTs = remoteSt.lastReviewedAt ?? 0;
       const localTs = localSt?.lastReviewedAt ?? 0;
-      if (opts.overwriteUnlistedBuiltIns || !localSt || remoteTs >= localTs || localSt.box !== remoteSt.box) {
+      if (opts.overwriteUnlistedBuiltIns || !localSt || remoteTs > localTs || localSt.box !== remoteSt.box) {
         this.unitProgress[uid] = structuredClone(remoteSt);
         structureChanged = true;
       }
@@ -897,13 +909,17 @@ class JamesAnatomyApp {
     return { box1, box2, box3, total: box1 + box2 + box3 };
   }
 
-  private rebuildQueue(preserveCardOrUnitId?: string): void {
+  private getMatchingCardsForQueue(): Card[] {
     const studyMode = this.getEffectiveStudyMode();
     const effectiveCardFilter =
       studyMode === 'image_occlusion'
         ? { ...this.filter, boxFilter: 'all' as const, belumHafalOnly: false }
         : this.filter;
-    const matching = filterCards(this.cards, effectiveCardFilter);
+    return filterCards(this.cards, effectiveCardFilter);
+  }
+
+  private rebuildQueue(preserveCardOrUnitId?: string): void {
+    const matching = this.getMatchingCardsForQueue();
     const sortedUnits = this.expandAndSortUnits(matching);
     this.unitsById = new Map(sortedUnits.map((u) => [u.unitId, u]));
     this.queue = sortedUnits.map((u) => u.unitId);
