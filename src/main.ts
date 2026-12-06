@@ -889,6 +889,14 @@ class JamesAnatomyApp {
     return sortStudyUnitsForQueue(allUnits, cardsById, this.unitProgress);
   }
 
+  private getCardsInActiveDeckScope(): Card[] {
+    return filterCards(this.cards, {
+      ...this.filter,
+      boxFilter: 'all',
+      belumHafalOnly: false,
+    });
+  }
+
   private computeActiveBoxCounts(activeCards: Card[]): { box1: number; box2: number; box3: number; total: number } {
     const studyMode = this.getEffectiveStudyMode();
     if (studyMode !== 'image_occlusion') {
@@ -2174,6 +2182,7 @@ class JamesAnatomyApp {
         studyMode: this.getEffectiveStudyMode(),
         ioRevealMode: this.preferences.ioRevealMode ?? 'hide_all_guess_one',
         ioMasksHiddenOnBack: this.ioMasksHiddenOnBack,
+        boxCounts: this.computeActiveBoxCounts(this.getCardsInActiveDeckScope()),
         queueIndex: this.queueIndex,
         queueLength: this.queue.length,
         canUndo: !this.undoStack.isEmpty(),

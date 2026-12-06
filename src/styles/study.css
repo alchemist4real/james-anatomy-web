@@ -123,9 +123,10 @@
   align-items: center;
   justify-content: center;
   gap: 5px;
-  font-size: 11px;
-  font-weight: 600;
+  font-size: 11.5px;
+  font-weight: 700;
   color: var(--shell-ink-muted);
+  white-space: nowrap;
   transition: opacity 150ms ease, background-color 150ms ease, color 150ms ease;
 }
 
@@ -139,8 +140,8 @@
   color: var(--shell-control-active-ink);
 }
 
-.move-btn .move-txt-short {
-  display: none;
+.move-btn .move-count {
+  font-variant-numeric: tabular-nums;
 }
 
 .move-btn.active .dot-1 { background: var(--dot-active-1); }
@@ -942,18 +943,12 @@
   .move-btn {
     padding: 0 6px;
     height: 24px;
-  }
-
-  .move-btn .move-txt-full {
-    display: none;
-  }
-
-  .move-btn .move-txt-short {
-    display: inline;
+    gap: 4px;
+    font-size: 10.5px;
   }
 
   .micro-right {
-    gap: 5px;
+    gap: 4px;
     width: 100%;
     flex-wrap: wrap;
     justify-content: flex-start;

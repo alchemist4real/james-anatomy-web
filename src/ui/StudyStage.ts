@@ -24,6 +24,7 @@ export interface StudyStageProps {
   studyMode?: StudyCardMode;
   ioRevealMode?: IoRevealMode;
   ioMasksHiddenOnBack?: boolean;
+  boxCounts?: { box1: number; box2: number; box3: number; total: number };
   queueIndex: number;
   queueLength: number;
   canUndo: boolean;
@@ -479,10 +480,28 @@ export function renderStudyStage(container: HTMLElement, props: StudyStageProps)
               </div>`
             : ''
         }
-        <div class="manual-move-pill" role="group" aria-label="Move Mastery Box">
-          <button type="button" class="move-btn ${activeUnitLeitner.box === 1 ? 'active' : ''}" data-move-box="1" title="Move to Box 1 · Unseen" aria-label="Move to Box 1 Unseen"><span class="dot dot-1"></span><span class="move-txt-full">Unseen</span><span class="move-txt-short">1</span></button>
-          <button type="button" class="move-btn ${activeUnitLeitner.box === 2 ? 'active' : ''}" data-move-box="2" title="Move to Box 2 · Partial" aria-label="Move to Box 2 Partial"><span class="dot dot-2"></span><span class="move-txt-full">Partial</span><span class="move-txt-short">2</span></button>
-          <button type="button" class="move-btn ${activeUnitLeitner.box === 3 ? 'active' : ''}" data-move-box="3" title="Move to Box 3 · Mastered" aria-label="Move to Box 3 Mastered"><span class="dot dot-3"></span><span class="move-txt-full">Mastered</span><span class="move-txt-short">3</span></button>
+        <div class="manual-move-pill" role="group" aria-label="Mastery Boxes (Tap to move card)">
+          <button
+            type="button"
+            class="move-btn ${activeUnitLeitner.box === 1 ? 'active' : ''}"
+            data-move-box="1"
+            title="Box 1 · Unseen (${props.boxCounts?.box1 ?? 0} remaining) · Tap to move here"
+            aria-label="Move to Box 1 Unseen (${props.boxCounts?.box1 ?? 0} remaining)"
+          ><span class="dot dot-1"></span><span class="move-count tabular">${props.boxCounts?.box1 ?? 0}</span></button>
+          <button
+            type="button"
+            class="move-btn ${activeUnitLeitner.box === 2 ? 'active' : ''}"
+            data-move-box="2"
+            title="Box 2 · Partial (${props.boxCounts?.box2 ?? 0} remaining) · Tap to move here"
+            aria-label="Move to Box 2 Partial (${props.boxCounts?.box2 ?? 0} remaining)"
+          ><span class="dot dot-2"></span><span class="move-count tabular">${props.boxCounts?.box2 ?? 0}</span></button>
+          <button
+            type="button"
+            class="move-btn ${activeUnitLeitner.box === 3 ? 'active' : ''}"
+            data-move-box="3"
+            title="Box 3 · Mastered (${props.boxCounts?.box3 ?? 0} remaining) · Tap to move here"
+            aria-label="Move to Box 3 Mastered (${props.boxCounts?.box3 ?? 0} remaining)"
+          ><span class="dot dot-3"></span><span class="move-count tabular">${props.boxCounts?.box3 ?? 0}</span></button>
         </div>
         ${
           hasImages
